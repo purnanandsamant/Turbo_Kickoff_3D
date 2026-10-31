@@ -14,6 +14,12 @@ export class Arena {
     color: '#ffffff', transparent: true, opacity: 0.06, depthWrite: false,
   });
   private bandMat = new THREE.MeshStandardMaterial({ color: ARENA_LOOK.wallBandColor });
+  // Materials a stadium theme can change.
+  private fieldMat = new THREE.MeshStandardMaterial({ color: ARENA_LOOK.fieldColor, roughness: 0.9 });
+  private outsideMat = new THREE.MeshStandardMaterial({ color: ARENA_LOOK.outsideColor, roughness: 1 });
+  private lineMat = new THREE.MeshBasicMaterial({ color: ARENA_LOOK.lineColor });
+  private lineColor = new THREE.Color(ARENA_LOOK.lineColor);
+  private lineGlow = 1;
   // Net and goal-line materials for the left (-X) and right (+X) goals.
   private goalMats: { net: THREE.MeshStandardMaterial; line: THREE.MeshBasicMaterial }[] = [];
 
@@ -40,8 +46,8 @@ export class Arena {
 
     // The dark ground outside the field.
     const outside = new THREE.Mesh(
-      new THREE.PlaneGeometry(FIELD.length + 120, FIELD.width + 120),
-      new THREE.MeshStandardMaterial({ color: ARENA_LOOK.outsideColor }),
+      new THREE.PlaneGeometry(FIELD.length + 400, FIELD.width + 400),
+      this.outsideMat,
     );
     outside.rotation.x = -Math.PI / 2;
     outside.position.y = -0.02;
@@ -51,7 +57,7 @@ export class Arena {
     // The field itself, cut in the same rounded shape as the walls.
     const field = new THREE.Mesh(
       new THREE.ShapeGeometry(this.roundedRectShape(), FIELD.cornerSegments),
-      new THREE.MeshStandardMaterial({ color: ARENA_LOOK.fieldColor }),
+      this.fieldMat,
     );
     field.rotation.x = -Math.PI / 2;
     field.receiveShadow = true;
@@ -76,7 +82,7 @@ export class Arena {
   // ---------- Painted lines ----------
 
   private buildFieldMarkings(): void {
-    const mat = new THREE.MeshBasicMaterial({ color: ARENA_LOOK.lineColor });
+    const mat = this.lineMat;
     const y = 0.01; // just above the field so the lines don't flicker
     const line = 0.4; // line thickness
 
@@ -174,11 +180,17 @@ export class Arena {
       body,
     );
 
-    // See-through glass so you can tell where the wall is...
-    const glass = new THREE.Mesh(new THREE.BoxGeometry(length, height, t * 0.2), this.glassMat);
-    glass.position.set(center.x, yBottom + height / 2, center.y);
-    glass.quaternion.copy(rot);
-    this.group.add(glass);
+    // See-through glass so you can tell where the wall is. It only goes up
+    // 10 units (the invisible wall goes all the way up): big see-through
+    // panels are slow to draw, because everything behind them is drawn too.
+    const glassTop = Math.min(yTop, ARENA_LOOK.glassHeight);
+    if (glassTop > yBottom) {
+      const glassH = glassTop - yBottom;
+      const glass = new THREE.Mesh(new THREE.BoxGeometry(length, glassH, t * 0.2), this.glassMat);
+      glass.position.set(center.x, yBottom + glassH / 2, center.y);
+      glass.quaternion.copy(rot);
+      this.group.add(glass);
+    }
 
     // ...plus a solid band along the bottom.
     if (yBottom === 0) {
@@ -278,8 +290,37 @@ export class Arena {
   // left = the goal at -X (Player 1's), right = the goal at +X (Player 2's).
   setGoalColors(left: string, right: string): void {
     this.goalMats[0].net.color.set(left);
-    this.goalMats[0].line.color.set(left);
+    this.goalMats[0].line.color.set(left).multiplyScalar(3); // extra bright so the line glows
     this.goalMats[1].net.color.set(right);
-    this.goalMats[1].line.color.set(right);
+    this.goalMats[1].line.color.set(right).multiplyScalar(3);
+  }
+
+  // ---------- Stadium themes ----------
+
+  // Repaint the field, lines and walls for a stadium. `fieldTexture` is the
+  // pattern (stripes, snow, grid); `glowTexture` makes parts of it glow.
+  applyTheme(t: {
+    fieldColor: string; fieldTexture: THREE.Texture; glowTexture: THREE.Texture | null; glowColor: string;
+    outsideColor: string; lineColor: string; lineGlow: number; wallBandColor: string;
+  }): void {
+    this.fieldMat.color.set('#ffffff');
+    this.fieldMat.map = t.fieldTexture;
+    this.fieldMat.emissiveMap = t.glowTexture;
+    this.fieldMat.emissive.set(t.glowTexture ? t.glowColor : '#000000');
+    this.fieldMat.emissiveIntensity = 1;
+    this.fieldMat.needsUpdate = true;
+    this.outsideMat.color.set(t.outsideColor);
+    this.lineColor.set(t.lineColor);
+    this.lineGlow = t.lineGlow;
+    this.setLinePulse(0);
+    this.bandMat.color.set(t.wallBandColor);
+  }
+
+  // Make glowing lines brighter for a moment (0 = normal, 1 = brightest).
+  // Neon City uses this to pulse the field to the beat of the music.
+  setLinePulse(pulse: number): void {
+    const glow = this.lineGlow * (1 + pulse * 0.8);
+    this.lineMat.color.copy(this.lineColor).multiplyScalar(glow);
+    if (this.fieldMat.emissiveMap) this.fieldMat.emissiveIntensity = 1 + pulse * 1.5;
   }
 }

@@ -1,27 +1,38 @@
 import * as THREE from 'three';
-import { ARENA_LOOK, BALL, BALL_HITS, CAMERA, FIELD, KICKOFF, MATCH, MATCH_LENGTHS, PHYSICS } from '../config/game';
+import { RoomEnvironment } from 'three/addons/environments/RoomEnvironment.js';
+import { BALL, BALL_HITS, CAMERA, CELEBRATION, FIELD, GOAL, KICKOFF, MATCH, MATCH_LENGTHS, PHYSICS } from '../config/game';
 import { BOOST_TRAILS, CARS, PAINT_COLORS } from '../config/cars';
+import { STADIUMS, StadiumConfig } from '../config/stadiums';
 import { Physics } from './Physics';
 import { Input } from './Input';
 import { Match, goalContaining } from './Match';
 import { Loadout, SaveState, loadSave, writeSave } from './SaveData';
+import { GameAudio } from './Audio';
 import { Arena } from '../entities/Arena';
 import { Ball } from '../entities/Ball';
 import { Car } from '../entities/Car';
 import { BoostPads } from '../entities/BoostPads';
+import { Stadium } from '../entities/Stadium';
 import { TeamSymbol } from '../entities/CarModel';
 import { CameraRig } from '../fx/CameraRig';
 import { Particles } from '../fx/Particles';
+import { PostFX, View } from '../fx/PostFX';
+import { ReplayRecorder } from '../fx/Replay';
+import { ballTrail, goalExplosion, landingPuff, tireSmoke } from '../fx/Effects';
 import { Hud, formatTime } from '../ui/screens/Hud';
 import { ResultsScreen } from '../ui/screens/Results';
 import { PauseScreen } from '../ui/screens/Pause';
 import { TitleScreen } from '../ui/screens/Title';
 import { ModeSelectScreen } from '../ui/screens/ModeSelect';
 import { GarageScreen } from '../ui/screens/Garage';
+import { StadiumSelectScreen } from '../ui/screens/StadiumSelect';
 
 // The different situations the game can be in.
-//   title -> mode -> garage -> intro -> countdown -> playing -> goal -> countdown -> ... -> results
-export type GameState = 'title' | 'mode' | 'garage' | 'intro' | 'countdown' | 'playing' | 'goal' | 'paused' | 'results';
+//   title -> mode -> garage -> stadium -> intro -> countdown -> playing
+//   -> goal -> replay -> countdown -> ... -> results
+export type GameState =
+  | 'title' | 'mode' | 'garage' | 'stadium'
+  | 'intro' | 'countdown' | 'playing' | 'goal' | 'replay' | 'paused' | 'results';
 
 const STEP = 1 / PHYSICS.stepsPerSecond;
 const SYMBOLS: TeamSymbol[] = ['circle', 'triangle']; // Player 1, Player 2
@@ -30,25 +41,41 @@ const SYMBOLS: TeamSymbol[] = ['circle', 'triangle']; // Player 1, Player 2
 // and decides what happens next (the "state machine").
 export class Game {
   state: GameState = 'title';
-  private stateTimeLeft = 0;           // seconds left in the countdown or goal celebration
+  timeScale = 1;                       // below 1 = slow motion (main.ts uses this)
+  private stateTimeLeft = 0;           // seconds left in the countdown, celebration or replay
   private pausedFrom: GameState = 'playing';
   private matchEndsAfterGoal = false;
   private save: SaveState;
+  private theme: StadiumConfig = STADIUMS[0];
 
   readonly renderer: THREE.WebGLRenderer;
   readonly scene = new THREE.Scene();
-  // One follow camera per player, plus a camera for fly-overs and menus.
+  private postfx: PostFX;
+  // One follow camera per player, plus cameras for fly-overs, menus and replays.
   private rigs = [new CameraRig(), new CameraRig()];
-  private introCamera = new THREE.PerspectiveCamera(50, 1, 0.1, 500);
+  private wideCamera = new THREE.PerspectiveCamera(50, 1, 0.1, 600);
   private introTime = 0;
   private menuTime = 0;
 
   private arena: Arena;
+  private stadium: Stadium;
   private ball: Ball;
   private cars: Car[] = [];
   private boostPads: BoostPads;
   private particles = new Particles();
+  private recorder = new ReplayRecorder(2);
+  private audio = new GameAudio();
   match = new Match();
+
+  // Goal celebration and replay.
+  private slowMotionLeft = 0;
+  private replayTime = 0;
+  private replayLength = 0;
+  private scoringSide = 1;   // which goal the last goal went in (+1 or -1)
+  private lastBanner = '';
+  private lastThrottle = [0, 0];
+  private wasBoosting = [false, false];
+  private firstKickoff = true;
 
   private playerNames: string[] = [];
   private playerColors: string[] = [];
@@ -58,6 +85,7 @@ export class Game {
   private title: TitleScreen;
   private modeSelect: ModeSelectScreen;
   private garage: GarageScreen;
+  private stadiumSelect: StadiumSelectScreen;
 
   constructor(private physics: Physics, private input: Input) {
     // ---- Renderer ----
@@ -69,20 +97,26 @@ export class Game {
     // The sun doesn't move, so its shadows only need drawing once per frame,
     // not once for each half of the split screen.
     this.renderer.shadowMap.autoUpdate = false;
+    // Film-like colors: bright things glow without turning flat white.
+    this.renderer.toneMapping = THREE.ACESFilmicToneMapping;
     document.getElementById('app')!.appendChild(this.renderer.domElement);
 
-    this.scene.background = new THREE.Color(ARENA_LOOK.skyColor);
-    this.addLights();
+    // A soft "room" reflection on everything, so shiny cars look glossy.
+    const pmrem = new THREE.PMREMGenerator(this.renderer);
+    this.scene.environment = pmrem.fromScene(new RoomEnvironment(), 0.04).texture;
+    this.scene.environmentIntensity = 0.35;
+    this.postfx = new PostFX(this.renderer, this.scene);
 
     // ---- The world ----
     this.arena = new Arena(physics);
     this.scene.add(this.arena.group);
+    this.stadium = new Stadium(this.scene, this.arena);
 
     this.boostPads = new BoostPads();
     this.scene.add(this.boostPads.group);
 
     this.ball = new Ball(physics);
-    this.scene.add(this.ball.mesh);
+    this.scene.add(this.ball.mesh, this.ball.blob);
     this.scene.add(this.particles.group);
 
     // ---- Screens ----
@@ -97,7 +131,10 @@ export class Game {
       restart: () => this.startMatch(false),
       quit: () => this.showTitle(),
     });
-    this.title = new TitleScreen(() => this.showModeSelect());
+    this.title = new TitleScreen(() => {
+      this.audio.start(); // the first click is allowed to start sound
+      this.showModeSelect();
+    });
     this.modeSelect = new ModeSelectScreen(
       (length) => {
         this.save.matchLength = length;
@@ -106,32 +143,17 @@ export class Game {
       },
       () => this.showTitle(),
     );
-    this.garage = new GarageScreen((loadouts) => this.startFromGarage(loadouts), () => this.showModeSelect());
+    this.garage = new GarageScreen((loadouts) => this.fromGarage(loadouts), () => this.showModeSelect());
+    this.stadiumSelect = new StadiumSelectScreen((id) => this.fromStadiumSelect(id), () => this.showGarage());
 
-    // Bring back each player's last car choices.
+    // Bring back each player's last choices.
     this.save = loadSave();
     this.setupPlayers(this.save.loadouts);
+    this.makeStadiumPreviews();
+    this.applyStadium(this.save.stadium);
     this.showTitle();
+    this.audio.init().catch((e) => console.error('Sound failed to load', e));
     window.addEventListener('resize', () => this.onResize());
-  }
-
-  private addLights(): void {
-    // Soft light from the sky and ground.
-    this.scene.add(new THREE.HemisphereLight('#ffffff', '#555555', 1.2));
-
-    // The "sun", which casts shadows.
-    const sun = new THREE.DirectionalLight('#ffffff', 2.2);
-    sun.position.set(30, 60, 25);
-    sun.castShadow = true;
-    sun.shadow.mapSize.set(2048, 2048);
-    const s = sun.shadow.camera;
-    s.left = -FIELD.length / 2 - 10;
-    s.right = FIELD.length / 2 + 10;
-    s.top = FIELD.width / 2 + 10;
-    s.bottom = -FIELD.width / 2 - 10;
-    s.near = 1;
-    s.far = 150;
-    this.scene.add(sun);
   }
 
   // ---------- Menus ----------
@@ -140,14 +162,18 @@ export class Game {
     this.title.hide();
     this.modeSelect.hide();
     this.garage.hide();
+    this.stadiumSelect.hide();
     this.results.hide();
     this.pause.hide();
   }
 
   showTitle(): void {
     this.hideAllScreens();
+    this.audio.stopMatchSounds();
     this.hud.setVisible(false);
     this.hud.hideBanner();
+    this.hud.setReplay(false);
+    this.timeScale = 1;
     this.placeForKickoff();
     this.particles.clear();
     this.state = 'title';
@@ -162,16 +188,25 @@ export class Game {
 
   showGarage(): void {
     this.hideAllScreens();
+    this.audio.stopMatchSounds();
     this.hud.setVisible(false);
     this.state = 'garage';
     this.garage.open(this.save.loadouts);
   }
 
-  private startFromGarage(loadouts: Loadout[]): void {
+  private fromGarage(loadouts: Loadout[]): void {
     this.save.loadouts = loadouts;
     writeSave(this.save);
     this.setupPlayers(loadouts);
     this.hideAllScreens();
+    this.state = 'stadium';
+    this.stadiumSelect.show(this.save.stadium);
+  }
+
+  private fromStadiumSelect(id: string): void {
+    this.save.stadium = id;
+    writeSave(this.save);
+    this.applyStadium(id);
     this.startMatch(true);
   }
 
@@ -184,17 +219,57 @@ export class Game {
     this.cars = loadouts.map((l, i) => {
       const car = new Car(this.physics, CARS.find((c) => c.id === l.car)!, this.playerColors[i], SYMBOLS[i]);
       car.trail = BOOST_TRAILS.find((t) => t.id === l.trail)!;
+      car.gripMultiplier = this.theme.grip;
       this.scene.add(car.mesh);
       return car;
     });
     this.hud.setColors(this.playerColors);
     this.arena.setGoalColors(this.playerColors[0], this.playerColors[1]);
+    this.stadium.crowd.setTeamColors(this.playerColors);
     this.placeForKickoff();
+  }
+
+  private applyStadium(id: string): void {
+    this.theme = STADIUMS.find((s) => s.id === id) ?? STADIUMS[0];
+    this.stadium.apply(this.theme, this.renderer);
+    for (const car of this.cars) car.gripMultiplier = this.theme.grip;
+  }
+
+  // A picture of each stadium for the stadium select cards.
+  private makeStadiumPreviews(): void {
+    const w = 480, h = 270;
+    const target = new THREE.WebGLRenderTarget(w, h);
+    const pixels = new Uint8Array(w * h * 4);
+    const canvas = document.createElement('canvas');
+    canvas.width = w;
+    canvas.height = h;
+    const ctx = canvas.getContext('2d')!;
+    const camera = new THREE.PerspectiveCamera(50, w / h, 0.1, 600);
+    camera.position.set(-48, 26, 52);
+    camera.lookAt(5, 0, 0);
+    const images: Record<string, string> = {};
+    const exposure = this.renderer.toneMappingExposure;
+    for (const s of STADIUMS) {
+      this.stadium.apply(s, this.renderer);
+      this.renderer.shadowMap.needsUpdate = true;
+      this.renderer.setRenderTarget(target);
+      this.renderer.render(this.scene, camera);
+      this.renderer.readRenderTargetPixels(target, 0, 0, w, h, pixels);
+      // The picture comes out upside down, so flip it while copying.
+      const img = ctx.createImageData(w, h);
+      for (let y = 0; y < h; y++) img.data.set(pixels.subarray((h - 1 - y) * w * 4, (h - y) * w * 4), y * w * 4);
+      ctx.putImageData(img, 0, 0);
+      images[s.id] = canvas.toDataURL('image/jpeg', 0.85);
+    }
+    this.renderer.setRenderTarget(null);
+    this.renderer.toneMappingExposure = exposure;
+    target.dispose();
+    this.stadiumSelect.setPreviews(images);
   }
 
   // ---------- Match flow ----------
 
-  // A fresh match: 0-0, full clock, new stats. Coming from the garage starts
+  // A fresh match: 0-0, full clock, new stats. Coming from the menus starts
   // with a fly-over of the stadium; rematches go straight to kickoff.
   startMatch(withIntro: boolean): void {
     const length = MATCH_LENGTHS.find((m) => m.id === this.save.matchLength) ?? MATCH_LENGTHS[1];
@@ -202,7 +277,11 @@ export class Game {
     for (const car of this.cars) car.boostUsed = 0;
     this.hud.setScore(this.match.score);
     this.hud.setVisible(true);
+    this.hud.setReplay(false);
     this.hideAllScreens();
+    this.particles.clear();
+    this.audio.startMatchSounds(this.theme.ambient, this.cars.length);
+    this.firstKickoff = true;
     this.kickoff();
     if (withIntro) {
       this.state = 'intro';
@@ -214,6 +293,7 @@ export class Game {
   // Ball to the middle, cars to their spots, cameras behind the cars.
   private placeForKickoff(): void {
     this.ball.reset(new THREE.Vector3(0, KICKOFF.ballHeight, 0));
+    this.ball.render(1);
     this.cars[0].placeAt(-KICKOFF.carDistance, 0, 0);       // Player 1 faces +X
     this.cars[1].placeAt(KICKOFF.carDistance, 0, Math.PI);  // Player 2 faces -X
     this.boostPads.reset();
@@ -227,22 +307,63 @@ export class Game {
   private kickoff(): void {
     this.placeForKickoff();
     this.match.clearShot();
+    this.recorder.clear();
+    this.timeScale = 1;
+    this.hud.setReplay(false);
     this.state = 'countdown';
     this.stateTimeLeft = MATCH.countdownSeconds;
+    this.lastBanner = '';
   }
 
-  private onGoal(team: number): void {
+  private onGoal(team: number, side: number): void {
     this.matchEndsAfterGoal = this.match.goal(team);
+    this.scoringSide = side;
+    const color = this.playerColors[team];
     this.hud.setScore(this.match.score);
-    this.hud.showBanner('GOAL!', this.playerColors[team], MATCH.goalCelebrationSeconds);
+    this.hud.showBanner('GOAL!', color, CELEBRATION.slowMotionSeconds + 1.5);
+    this.hud.goalFlash(team, true);
     for (const rig of this.rigs) rig.addShake(0.8);
+
+    // Slow motion, an explosion in the goal, the crowd goes wild.
+    this.slowMotionLeft = CELEBRATION.slowMotionSeconds;
+    this.timeScale = CELEBRATION.slowMotionSpeed;
+    const explosion = this.save.loadouts[team].explosion;
+    goalExplosion(this.particles, explosion, new THREE.Vector3(side * (FIELD.length / 2 + 2), GOAL.height / 2, 0), color);
+    this.stadium.celebrate(color);
+    this.audio.play('horn');
+    this.audio.play('cheer');
+
     this.state = 'goal';
     this.stateTimeLeft = MATCH.goalCelebrationSeconds;
+  }
+
+  // After the celebration, show the last few seconds again.
+  private startReplay(): void {
+    this.replayLength = this.recorder.makeClip(CELEBRATION.replaySeconds);
+    if (this.replayLength < 0.5) {
+      this.afterReplay();
+      return;
+    }
+    this.replayTime = 0;
+    this.timeScale = 1;
+    this.particles.clear();
+    this.hud.setReplay(true);
+    this.hud.hideBanner();
+    this.state = 'replay';
+  }
+
+  private afterReplay(): void {
+    this.hud.setReplay(false);
+    if (this.matchEndsAfterGoal) this.endMatch();
+    else this.kickoff();
   }
 
   private endMatch(): void {
     this.cars.forEach((car, i) => (this.match.stats[i].boostUsed = car.boostUsed));
     this.hud.hideBanner();
+    this.timeScale = 1;
+    this.audio.play('whistle');
+    this.audio.stopMatchSounds();
     this.state = 'results';
     this.results.show(this.match.score, this.match.stats, this.match.winner(), this.playerNames, this.playerColors);
   }
@@ -251,10 +372,12 @@ export class Game {
     if (this.state === 'paused') {
       this.state = this.pausedFrom;
       this.pause.hide();
-    } else if (this.state === 'countdown' || this.state === 'playing' || this.state === 'goal') {
+      this.audio.setPaused(false);
+    } else if (this.state === 'countdown' || this.state === 'playing' || this.state === 'goal' || this.state === 'replay') {
       this.pausedFrom = this.state;
       this.state = 'paused';
       this.pause.show();
+      this.audio.setPaused(true);
     }
   }
 
@@ -266,6 +389,7 @@ export class Game {
       case 'title': this.title.handle(this.input.menuActions()); return;
       case 'mode': this.modeSelect.handle(this.input.menuActions()); return;
       case 'garage': this.garage.handle(this.input); return;
+      case 'stadium': this.stadiumSelect.handle(this.input.menuActions()); return;
       case 'results': this.results.handle(this.input.menuActions()); return;
       case 'paused': {
         const actions = this.input.menuActions();
@@ -279,11 +403,16 @@ export class Game {
       this.togglePause();
       return;
     }
+    const skip = this.input.wasPressed('Enter') || this.input.wasPressed('Space');
     if (this.state === 'intro') {
       // The fly-over ends on its own, or players can skip it.
       this.introTime += STEP;
-      const skip = this.input.wasPressed('Enter') || this.input.wasPressed('Space');
       if (skip || this.introTime >= CAMERA.introSeconds) this.state = 'countdown';
+    }
+    if (this.state === 'replay') {
+      // The replay plays in render(); players can skip it.
+      if (skip) this.afterReplay();
+      return;
     }
 
     this.updateTimers();
@@ -293,10 +422,9 @@ export class Game {
     this.cars.forEach((car, i) => {
       const controls = this.input.getControls(i);
       if (controls.ballCam && this.state !== 'intro') this.rigs[i].ballCam = !this.rigs[i].ballCam;
+      this.lastThrottle[i] = carsCanDrive ? controls.throttle : 0;
       if (carsCanDrive) car.update(controls, STEP);
-      // A hard landing gives a little bump.
-      if (car.landedImpact > 6) this.rigs[i].addShake(Math.min(car.landedImpact / 40, 0.4));
-      car.landedImpact = 0;
+      this.carSounds(car, i);
     });
     this.boostPads.update(this.cars, STEP);
 
@@ -305,24 +433,53 @@ export class Game {
     this.ball.afterStep();
     for (const car of this.cars) car.afterStep();
 
-    if (this.state === 'playing') this.checkGoalAndClock();
+    if (this.state === 'playing') {
+      this.recorder.record({ ball: this.ball, cars: this.cars });
+      this.checkGoalAndClock();
+    }
+  }
+
+  // Jumps, landings and boost: sounds, shakes and dust.
+  private carSounds(car: Car, i: number): void {
+    const pan = i === 0 ? -0.5 : 0.5;
+    if (car.jumped) this.audio.play('jump', 0.6, 1, pan);
+    car.jumped = false;
+    if (car.landedImpact > 6) {
+      // A hard landing gives a little bump, a thud and a puff of dust.
+      this.rigs[i].addShake(Math.min(car.landedImpact / 40, 0.4));
+      this.audio.play('land', Math.min(car.landedImpact / 25, 1), 1, pan);
+      landingPuff(this.particles, car.mesh.position, this.dustColor(), car.landedImpact);
+    }
+    car.landedImpact = 0;
+    if (car.isBoosting && !this.wasBoosting[i]) this.audio.play('boost', 0.7, 1, pan);
+    this.wasBoosting[i] = car.isBoosting;
+  }
+
+  private dustColor(): string {
+    const p = this.theme.field.pattern;
+    return p === 'snow' ? '#ffffff' : p === 'grid' ? '#b48cff' : '#cfc6a6';
   }
 
   private updateTimers(): void {
     if (this.state === 'countdown') {
       this.stateTimeLeft -= STEP;
       if (this.stateTimeLeft > 0) {
-        this.hud.showBanner(String(Math.ceil(this.stateTimeLeft)));
+        const text = String(Math.ceil(this.stateTimeLeft));
+        if (text !== this.lastBanner) {
+          this.hud.showBanner(text);
+          this.audio.play('beep');
+          this.lastBanner = text;
+        }
       } else {
         this.state = 'playing';
         this.hud.showBanner('GO!', '#ffd23f', 0.8);
+        this.audio.play('go');
+        if (this.firstKickoff) this.audio.play('whistle', 0.7);
+        this.firstKickoff = false;
       }
     } else if (this.state === 'goal') {
       this.stateTimeLeft -= STEP;
-      if (this.stateTimeLeft <= 0) {
-        if (this.matchEndsAfterGoal) this.endMatch();
-        else this.kickoff();
-      }
+      if (this.stateTimeLeft <= 0) this.startReplay();
     }
   }
 
@@ -333,7 +490,7 @@ export class Game {
     // The goal at +X is attacked by Player 1, the goal at -X by Player 2.
     const goalEnd = goalContaining(b);
     if (goalEnd !== 0) {
-      this.onGoal(goalEnd === 1 ? 0 : 1);
+      this.onGoal(goalEnd === 1 ? 0 : 1, goalEnd);
       return;
     }
 
@@ -353,6 +510,7 @@ export class Game {
       const va = this.cars[carA].body.linvel(), vb = this.cars[carB].body.linvel();
       const crash = Math.hypot(va.x - vb.x, va.y - vb.y, va.z - vb.z);
       for (const rig of this.rigs) rig.addShake(Math.min(crash / 60, 0.6));
+      if (crash > 4) this.audio.play('bump', Math.min(crash / 40, 1));
       return;
     }
 
@@ -371,74 +529,118 @@ export class Game {
     const strength = car.speed * BALL_HITS.speedBonus + (car.isBoosting ? BALL_HITS.boostBonus : 0);
     this.ball.body.applyImpulse(dir.multiplyScalar(strength * BALL.mass), true);
     if (car.speed > 20) this.rigs[team].addShake(Math.min((car.speed - 20) / 50, 0.5));
+    // Harder hits sound louder and a little deeper.
+    this.audio.play('kick', Math.min(0.3 + car.speed / 40, 1), 1.15 - Math.min(car.speed / 120, 0.3), team === 0 ? -0.4 : 0.4);
 
     if (this.state === 'playing') this.match.ballTouched(team, b, this.ball.body.linvel());
   }
 
   // ---------- Every screen refresh ----------
 
-  // alpha = how far between physics steps we are; dt = seconds since last frame.
+  // alpha = how far between physics steps we are; dt = real seconds since last frame.
   render(alpha: number, dt: number): void {
     if (this.state === 'garage') {
       this.garage.render(this.renderer, dt);
       return;
     }
 
-    this.ball.render(alpha);
-    for (const car of this.cars) car.render(alpha, dt);
-    this.boostPads.render(dt);
-    if (this.state !== 'paused') {
-      for (const car of this.cars) car.emitTrail(this.particles, dt);
-      this.particles.update(dt, window.innerHeight);
+    // Slow motion lasts a fixed number of real seconds.
+    if (this.slowMotionLeft > 0) {
+      this.slowMotionLeft -= dt;
+      if (this.slowMotionLeft <= 0) this.timeScale = 1;
     }
+    const paused = this.state === 'paused';
+    const gameDt = paused ? 0 : dt * this.timeScale;
+
+    if (this.state === 'replay') {
+      this.replayTime += dt;
+      this.recorder.apply(this.replayTime, { ball: this.ball, cars: this.cars });
+      this.ball.updateBlob();
+      if (this.replayTime >= this.replayLength) this.afterReplay();
+    } else {
+      this.ball.render(alpha);
+      for (const car of this.cars) car.render(alpha, gameDt);
+    }
+    this.boostPads.render(gameDt);
+
+    if (!paused) {
+      for (const car of this.cars) car.emitTrail(this.particles, gameDt);
+      this.spawnEffects(gameDt);
+      this.stadium.update(gameDt, this.particles, this.audio.beatPhase());
+      this.particles.update(gameDt, window.innerHeight);
+    }
+    this.cars.forEach((car, i) => this.audio.setEngine(i, paused ? 0 : car.speed, this.lastThrottle[i]));
     this.updateHud(dt);
 
     this.renderer.shadowMap.needsUpdate = true; // draw shadows once this frame
-    if (this.state === 'title' || this.state === 'mode') this.renderMenuBackground(dt);
-    else if (this.state === 'intro') this.renderIntro();
-    else this.renderSplitScreen(dt);
+    this.postfx.render(this.views(dt), dt);
   }
 
-  // Two side-by-side views, one per player.
-  private renderSplitScreen(dt: number): void {
+  // Tire smoke and the ball's speed streak.
+  private spawnEffects(dt: number): void {
+    if (dt <= 0 || this.state === 'replay') return;
+    for (const car of this.cars) {
+      if (car.drifting && Math.random() < dt * 30) {
+        for (const p of car.rearWheelPositions()) tireSmoke(this.particles, p, this.theme.field.pattern === 'snow' ? '#ffffff' : '#d8d8d8');
+      }
+    }
+    const v = this.ball.body.linvel();
+    const speed = Math.hypot(v.x, v.y, v.z);
+    if (speed > 25) ballTrail(this.particles, this.ball.mesh.position, speed);
+  }
+
+  // Which cameras to draw, and where on the screen.
+  private views(dt: number): View[] {
     const w = window.innerWidth, h = window.innerHeight;
+    const full = (camera: THREE.PerspectiveCamera): View[] => {
+      camera.aspect = w / h;
+      camera.updateProjectionMatrix();
+      return [{ camera, x: 0, y: 0, width: w, height: h }];
+    };
+
+    if (this.state === 'title' || this.state === 'mode' || this.state === 'stadium') {
+      // Behind the menus, the camera slowly circles the stadium.
+      this.menuTime += dt;
+      this.placeWideCamera(this.menuTime * 0.08, 80, 30);
+      return full(this.wideCamera);
+    }
+    if (this.state === 'intro') {
+      // A sweep around the stadium, swooping down toward the field.
+      const t = Math.min(this.introTime / CAMERA.introSeconds, 1);
+      const ease = t * t * (3 - 2 * t);
+      this.placeWideCamera(Math.PI * 0.85 - ease * Math.PI * 1.1, 85 - ease * 25, 45 - ease * 27);
+      return full(this.wideCamera);
+    }
+    if (this.state === 'replay' || (this.state === 'paused' && this.pausedFrom === 'replay')) {
+      // A slow cinematic orbit around the goal that was scored in.
+      const t = this.replayLength ? this.replayTime / this.replayLength : 0;
+      const goal = new THREE.Vector3(this.scoringSide * (FIELD.length / 2), 3, 0);
+      const base = this.scoringSide > 0 ? Math.PI : 0;
+      const a = base - 0.8 + t * 1.6;
+      // Low and wide, like a TV camera, so the stands and sky are in the shot.
+      this.wideCamera.position.set(goal.x + Math.cos(a) * 30, 7, goal.z + Math.sin(a) * 30);
+      // Follow the ball, leaning a little toward the goal mouth.
+      const look = this.ball.mesh.position.clone().lerp(goal, 0.3);
+      look.y = Math.max(look.y, 2.5);
+      this.wideCamera.lookAt(look);
+      return full(this.wideCamera);
+    }
+
+    // Split screen: one view per player.
     const half = Math.floor(w / 2);
     const paused = this.state === 'paused';
-    this.renderer.setScissorTest(true);
-    this.rigs.forEach((rig, i) => {
+    return this.rigs.map((rig, i) => {
       const car = this.cars[i];
       if (!paused) rig.update(dt, car.mesh.position, car.mesh.quaternion, this.ball.mesh.position, car.isBoosting);
-      const x = i * half;
       const width = i === 0 ? half : w - half;
       rig.setAspect(width / h);
-      this.renderer.setViewport(x, 0, width, h);
-      this.renderer.setScissor(x, 0, width, h);
-      this.renderer.render(this.scene, rig.camera);
+      return { camera: rig.camera, x: i * half, y: 0, width, height: h };
     });
-    this.renderer.setScissorTest(false);
   }
 
-  // A slow sweep around the stadium, swooping down toward the field.
-  private renderIntro(): void {
-    const t = Math.min(this.introTime / CAMERA.introSeconds, 1);
-    const ease = t * t * (3 - 2 * t);           // smooth start and stop
-    const angle = Math.PI * 0.85 - ease * Math.PI * 1.1;
-    this.renderFullScreen(angle, 85 - ease * 25, 45 - ease * 27);
-  }
-
-  // Behind the menus, the camera slowly circles the stadium.
-  private renderMenuBackground(dt: number): void {
-    this.menuTime += dt;
-    this.renderFullScreen(this.menuTime * 0.08, 80, 30);
-  }
-
-  private renderFullScreen(angle: number, radius: number, height: number): void {
-    this.introCamera.position.set(Math.cos(angle) * radius, height, Math.sin(angle) * radius);
-    this.introCamera.lookAt(0, 0, 0);
-    this.introCamera.aspect = window.innerWidth / window.innerHeight;
-    this.introCamera.updateProjectionMatrix();
-    this.renderer.setViewport(0, 0, window.innerWidth, window.innerHeight);
-    this.renderer.render(this.scene, this.introCamera);
+  private placeWideCamera(angle: number, radius: number, height: number): void {
+    this.wideCamera.position.set(Math.cos(angle) * radius, height, Math.sin(angle) * radius);
+    this.wideCamera.lookAt(0, 0, 0);
   }
 
   private updateHud(dt: number): void {
@@ -464,6 +666,7 @@ export class Game {
 
   private onResize(): void {
     this.renderer.setSize(window.innerWidth, window.innerHeight);
+    this.postfx.setSize(window.innerWidth, window.innerHeight);
   }
 
   // ---------- Testing helpers (used by automated checks, not by players) ----------
@@ -473,7 +676,9 @@ export class Game {
   }
 
   // Skip the menus and start a match with the saved choices.
-  debugQuickStart(): void {
-    this.startFromGarage(this.save.loadouts);
+  debugQuickStart(stadium = this.save.stadium): void {
+    this.setupPlayers(this.save.loadouts);
+    this.applyStadium(stadium);
+    this.startMatch(true);
   }
 }

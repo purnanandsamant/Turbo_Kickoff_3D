@@ -60,6 +60,7 @@ export class ParticlePool {
   private gravity: Float32Array;
   private drag: Float32Array;
   private next = 0;
+  private alive = 0; // how many particles were alive last frame
   private material: THREE.ShaderMaterial;
 
   constructor(private max: number, glow: boolean) {
@@ -120,11 +121,13 @@ export class ParticlePool {
   }
 
   update(dt: number): void {
+    let alive = 0;
     for (let i = 0; i < this.max; i++) {
       if (this.age[i] >= this.life[i]) {
         this.sizes[i] = 0;
         continue;
       }
+      alive++;
       this.age[i] += dt;
       const t = Math.min(this.age[i] / this.life[i], 1); // 0 = just born, 1 = gone
       const i3 = i * 3;
@@ -139,6 +142,12 @@ export class ParticlePool {
       this.alphas[i] = 1 - t * t; // fade out near the end
       for (let k = 0; k < 3; k++) this.colors[i3 + k] = this.color0[i3 + k] + (this.color1[i3 + k] - this.color0[i3 + k]) * t;
     }
+    // Nothing alive now or last frame? Then there's nothing new to send to
+    // the graphics card.
+    const changed = alive > 0 || this.alive > 0;
+    this.alive = alive;
+    this.points.visible = alive > 0;
+    if (!changed) return;
     const a = this.points.geometry.attributes;
     a.position.needsUpdate = true;
     a.color.needsUpdate = true;
@@ -156,7 +165,7 @@ export class ParticlePool {
 // see-through ones (bubbles, smoke).
 export class Particles {
   readonly glow = new ParticlePool(4000, true);
-  readonly soft = new ParticlePool(2500, false);
+  readonly soft = new ParticlePool(4500, false); // big enough for falling snow too
   readonly group = new THREE.Group();
 
   constructor() {

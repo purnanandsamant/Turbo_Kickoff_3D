@@ -23,6 +23,12 @@ export class Car {
   onWheels = false;
   gripMultiplier = 1; // stadiums can make this lower for slippery fields
   landedImpact = 0;   // set to the fall speed on the step the car lands; the game resets it
+  jumped = false;     // true on the step the car jumps or flips; the game resets it
+  drifting = false;   // sliding sideways with the handbrake (for tire smoke)
+
+  // Body animation: lean into turns, squash on landing.
+  private lean = 0;
+  private squash = 0;
 
   private airTime = 0;
   private fallSpeed = 0;
@@ -130,13 +136,17 @@ export class Car {
 
     this.timeSinceJump += dt;
     this.onWheels = this.checkOnWheels();
+    this.drifting = false;
 
     // Notice landings: how fast were we falling when the wheels touched down?
     if (!this.onWheels) {
       this.airTime += dt;
       this.fallSpeed = Math.max(0, -this.vel.y);
     } else {
-      if (this.airTime > 0.3) this.landedImpact = this.fallSpeed;
+      if (this.airTime > 0.3) {
+        this.landedImpact = this.fallSpeed;
+        this.squash = Math.min(this.fallSpeed / 60, 0.22);
+      }
       this.airTime = 0;
     }
 
@@ -200,6 +210,7 @@ export class Car {
 
     // Tires grip the road and kill sideways sliding. The handbrake lets you slide.
     const grip = (c.handbrake ? DRIVING.handbrakeGrip : DRIVING.grip) * this.gripMultiplier;
+    this.drifting = c.handbrake && Math.abs(side) > 5;
     side *= Math.exp(-grip * dt);
 
     const v = new THREE.Vector3()
@@ -211,6 +222,7 @@ export class Car {
     if (c.jump) {
       v.addScaledVector(this.up, DRIVING.jumpSpeed);
       this.timeSinceJump = 0;
+      this.jumped = true;
       this.canFlip = true;
     }
     this.body.setLinvel(v, true);
@@ -250,6 +262,7 @@ export class Car {
 
   private startFlip(c: PlayerControls): void {
     this.canFlip = false;
+    this.jumped = true;
     const push = new THREE.Vector3();
     if (c.steer !== 0) {
       // Side flip: roll around the nose, push sideways.
@@ -307,9 +320,22 @@ export class Car {
     const forward = this.vel.dot(this.fwd);
     for (const s of this.model.wheelSpinners) s.rotation.z -= (forward / this.model.wheelRadius) * dt;
     for (const p of this.model.frontWheelPivots) p.rotation.y = -this.steerVisual * 0.45;
+
+    // Lean into turns (more when going fast) and squash a little on landing.
+    const targetLean = this.onWheels ? this.steerVisual * Math.min(Math.abs(forward) / 30, 1) * 0.07 : 0;
+    this.lean += (targetLean - this.lean) * (1 - Math.exp(-8 * dt));
+    this.squash *= Math.exp(-7 * dt);
+    this.model.group.rotation.x = this.lean;
+    this.model.group.scale.set(1 + this.squash * 0.5, 1 - this.squash, 1 + this.squash * 0.5);
   }
 
-  // Shoot boost-trail particles out of the exhaust while boosting.
+  // Where the back tires touch the ground, in world space (for tire smoke).
+  rearWheelPositions(): THREE.Vector3[] {
+    this.mesh.updateMatrixWorld();
+    return this.model.wheelSpinners.slice(2).map((w) => w.getWorldPosition(new THREE.Vector3()).setY(0.1));
+  }
+
+    // Shoot boost-trail particles out of the exhaust while boosting.
   // Runs every frame, after render() has moved the model.
   emitTrail(particles: Particles, dt: number): void {
     if (!this.isBoosting) {

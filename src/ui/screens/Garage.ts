@@ -265,7 +265,9 @@ export class GarageScreen {
       renderer.setScissor(x, h - top - height, width, height);
       renderer.render(this.scene, side.camera);
     });
+    // Leave the renderer drawing to the whole screen again.
     renderer.setScissorTest(false);
+    renderer.setViewport(0, 0, w, h);
   }
 }
 

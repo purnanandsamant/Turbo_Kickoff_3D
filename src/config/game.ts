@@ -36,7 +36,7 @@ export const MATCH = {
   lengthSeconds: 180,         // 120, 180 or 300 (2, 3 or 5 minutes)
   goalsToWin: 0,              // 0 = play the clock. Set to 5 for "first to 5 goals" (no clock).
   countdownSeconds: 3,        // the 3-2-1 before each kickoff
-  goalCelebrationSeconds: 3,  // time between a goal and the next kickoff
+  goalCelebrationSeconds: 2.5, // cheering after a goal, before the replay
 };
 
 // ---- Match lengths to choose from on the mode select screen ----
@@ -125,6 +125,28 @@ export const CAMERA = {
   introSeconds: 4,   // stadium fly-over before the first kickoff
 };
 
+// ---- Glow and screen effects ----
+export const BLOOM = {
+  strength: 0.7,   // how strong the glow is
+  radius: 0.45,    // how far the glow spreads
+  threshold: 1.0,  // only things brighter than this glow
+  vignette: 0.6,   // darker corners (0 = off, 1 = strong)
+};
+
+// ---- Goal celebration ----
+export const CELEBRATION = {
+  slowMotionSeconds: 0.5, // real seconds of slow motion right after a goal
+  slowMotionSpeed: 0.25,  // how slow (0.25 = a quarter of normal speed)
+  replaySeconds: 3,       // length of the goal replay
+};
+
+// ---- Sound volumes (0 = silent, 1 = loudest) ----
+export const AUDIO = {
+  music: 0.5,
+  effects: 0.8,
+  crowd: 0.6,
+};
+
 // ---- Physics ----
 export const PHYSICS = {
   gravity: -30,          // stronger than real life so things feel snappy
@@ -140,6 +162,7 @@ export const ARENA_LOOK = {
   outsideColor: '#4a4e55',
   wallBandColor: '#2f3640',
   skyColor: '#a9c6e8',
+  glassHeight: 10, // how high the see-through wall panels go
   leftGoalColor: '#2f7bff',  // blue team defends the left goal (-X)
   rightGoalColor: '#ff8a1f', // orange team defends the right goal (+X)
 };

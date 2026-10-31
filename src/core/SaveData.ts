@@ -1,5 +1,6 @@
 import { BOOST_TRAILS, CARS, DEFAULT_LOADOUTS, GOAL_EXPLOSIONS, PAINT_COLORS } from '../config/cars';
 import { MATCH_LENGTHS } from '../config/game';
+import { STADIUMS } from '../config/stadiums';
 
 // Remembers each player's choices between visits, using the browser's
 // localStorage. Only game choices are stored - no personal data.
@@ -14,6 +15,7 @@ export interface Loadout {
 export interface SaveState {
   loadouts: Loadout[];
   matchLength: string;
+  stadium: string;
 }
 
 const KEY = 'turbo-kickoff-3d/save';
@@ -22,6 +24,7 @@ export function loadSave(): SaveState {
   const fallback: SaveState = {
     loadouts: DEFAULT_LOADOUTS.map((l) => ({ ...l })),
     matchLength: '3min',
+    stadium: 'sunny',
   };
   try {
     const raw = localStorage.getItem(KEY);
@@ -39,7 +42,11 @@ export function loadSave(): SaveState {
     });
     // Two players can't share a paint color.
     if (loadouts[0].paint === loadouts[1].paint) loadouts[1].paint = fallback.loadouts[1].paint;
-    return { loadouts, matchLength: pick(data.matchLength, MATCH_LENGTHS, fallback.matchLength) };
+    return {
+      loadouts,
+      matchLength: pick(data.matchLength, MATCH_LENGTHS, fallback.matchLength),
+      stadium: pick(data.stadium, STADIUMS, fallback.stadium),
+    };
   } catch {
     return fallback; // storage blocked or data broken: just use the defaults
   }

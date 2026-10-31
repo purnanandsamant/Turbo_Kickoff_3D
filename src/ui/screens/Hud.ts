@@ -11,6 +11,8 @@ export class Hud {
   private ballCamLabels: HTMLDivElement[] = [];
   private divider = document.createElement('div');
   private teamBoxes: HTMLDivElement[] = [];
+  private flashEl = document.createElement('div');
+  private replayEl = document.createElement('div');
 
   constructor(playerColors: string[]) {
     this.root.className = 'hud';
@@ -63,6 +65,15 @@ export class Hud {
       this.ballCamLabels.push(label);
     });
 
+    // A white flash over the whole screen when a goal goes in.
+    this.flashEl.className = 'screen-flash';
+    this.root.appendChild(this.flashEl);
+
+    // "REPLAY" label shown while a goal replay plays.
+    this.replayEl.className = 'replay-label';
+    this.replayEl.innerHTML = '<span class="rec-dot"></span>REPLAY';
+    this.root.appendChild(this.replayEl);
+
     // A line down the middle between the two players' views.
     this.divider.className = 'split-divider';
     this.root.appendChild(this.divider);
@@ -87,6 +98,16 @@ export class Hud {
   // Hide everything while the menus are up.
   setVisible(visible: boolean): void {
     this.root.hidden = !visible;
+  }
+
+  // Goal! Flash the screen and make the scorer's score box pulse.
+  goalFlash(team: number, flashScreen: boolean): void {
+    restartAnimation(this.teamBoxes[team], 'flash');
+    if (flashScreen) restartAnimation(this.flashEl, 'on');
+  }
+
+  setReplay(on: boolean): void {
+    this.root.classList.toggle('replay', on);
   }
 
   setBallCam(player: number, on: boolean): void {
@@ -128,6 +149,13 @@ export class Hud {
       if (this.bannerTimeLeft <= 0) this.hideBanner();
     }
   }
+}
+
+// Play a CSS animation again from the start, even if it's already running.
+function restartAnimation(el: HTMLElement, cls: string): void {
+  el.classList.remove(cls);
+  void el.offsetWidth; // makes the browser notice the class was removed
+  el.classList.add(cls);
 }
 
 // Only touch the page when the text actually changes (cheaper for the browser).

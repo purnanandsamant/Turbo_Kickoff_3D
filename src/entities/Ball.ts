@@ -8,6 +8,9 @@ export class Ball {
   readonly mesh: THREE.Mesh;
   readonly body: RAPIER.RigidBody;
   readonly collider: RAPIER.Collider;
+  // A soft dark circle on the ground under the ball. It grows and fades as
+  // the ball goes higher, so players can judge where it will land.
+  readonly blob: THREE.Mesh;
 
   // Where the ball was at the last two physics steps. Drawing it part-way
   // between them keeps motion smooth even when the screen refreshes at a
@@ -43,6 +46,13 @@ export class Ball {
       new THREE.MeshStandardMaterial({ map: makeBallTexture(), roughness: 0.45 }),
     );
     this.mesh.castShadow = true;
+
+    this.blob = new THREE.Mesh(
+      new THREE.PlaneGeometry(BALL.radius * 2.6, BALL.radius * 2.6),
+      new THREE.MeshBasicMaterial({ map: makeBlobTexture(), transparent: true, depthWrite: false }),
+    );
+    this.blob.rotation.x = -Math.PI / 2;
+    this.blob.renderOrder = 1;
   }
 
   // Put the ball somewhere and give it a push.
@@ -79,6 +89,16 @@ export class Ball {
   render(alpha: number): void {
     this.mesh.position.lerpVectors(this.prevPos, this.currPos, alpha);
     this.mesh.quaternion.slerpQuaternions(this.prevRot, this.currRot, alpha);
+    this.updateBlob();
+  }
+
+  // Keep the blob shadow under the ball (also used during replays).
+  updateBlob(): void {
+    const p = this.mesh.position;
+    const height = Math.max(0, p.y - BALL.radius);
+    this.blob.position.set(p.x, 0.04, p.z);
+    this.blob.scale.setScalar(1 + height * 0.06);
+    (this.blob.material as THREE.MeshBasicMaterial).opacity = Math.max(0.15, 0.6 - height * 0.025);
   }
 }
 
@@ -101,4 +121,17 @@ function makeBallTexture(): THREE.CanvasTexture {
   const tex = new THREE.CanvasTexture(c);
   tex.colorSpace = THREE.SRGBColorSpace;
   return tex;
+}
+
+// A round shadow: dark in the middle, fading to clear at the edges.
+function makeBlobTexture(): THREE.CanvasTexture {
+  const c = document.createElement('canvas');
+  c.width = c.height = 64;
+  const ctx = c.getContext('2d')!;
+  const g = ctx.createRadialGradient(32, 32, 0, 32, 32, 32);
+  g.addColorStop(0, 'rgba(0,0,0,0.8)');
+  g.addColorStop(1, 'rgba(0,0,0,0)');
+  ctx.fillStyle = g;
+  ctx.fillRect(0, 0, 64, 64);
+  return new THREE.CanvasTexture(c);
 }

@@ -277,3 +277,81 @@ html, body {
 .ready-button { margin: 8px 0 4px; padding: 10px; }
 .garage-info .hint { margin-top: 4px; font-size: 14px; }
 .ready-button.is-ready { background: #3cc35a; color: #fff; }
+
+/* ---- Goal celebration ---- */
+.screen-flash {
+  position: fixed;
+  inset: 0;
+  background: #fff;
+  opacity: 0;
+  pointer-events: none;
+}
+.screen-flash.on { animation: screen-flash 0.5s ease-out; }
+@keyframes screen-flash { from { opacity: 0.85; } to { opacity: 0; } }
+
+.team-score.flash { animation: score-flash 0.35s ease-in-out 6; }
+@keyframes score-flash {
+  50% { filter: brightness(1.6); transform: scale(1.12); }
+}
+
+.replay-label {
+  position: fixed;
+  top: 92px;
+  left: 50%;
+  transform: translateX(-50%);
+  display: none;
+  align-items: center;
+  gap: 10px;
+  padding: 6px 16px;
+  border-radius: 10px;
+  background: rgba(15, 18, 24, 0.85);
+  font-size: 24px;
+  font-weight: 900;
+  letter-spacing: 3px;
+  pointer-events: none;
+}
+.rec-dot { width: 14px; height: 14px; border-radius: 50%; background: #ff3b3b; animation: blink 1s steps(2) infinite; }
+@keyframes blink { 50% { opacity: 0; } }
+.hud.replay .replay-label { display: flex; }
+.hud.replay .boost-gauge,
+.hud.replay .ballcam-label,
+.hud.replay .split-divider { display: none; }
+
+/* ---- Stadium select ---- */
+.stadium-cards {
+  display: grid;
+  grid-template-columns: repeat(2, 300px);
+  gap: 16px;
+  margin: 8px 0 16px;
+}
+.stadium-card {
+  position: relative;
+  height: 170px;
+  padding: 0;
+  border: 4px solid transparent;
+  border-radius: 16px;
+  overflow: hidden;
+  background: #222;
+  color: #fff;
+  font: inherit;
+  cursor: pointer;
+  text-align: left;
+}
+.stadium-card img {
+  position: absolute;
+  inset: 0;
+  width: 100%;
+  height: 100%;
+  object-fit: cover;
+  animation: ken-burns 8s ease-in-out infinite alternate;
+}
+@keyframes ken-burns { from { transform: scale(1.05) translateX(-2%); } to { transform: scale(1.2) translateX(3%); } }
+.stadium-card .card-text {
+  position: absolute;
+  left: 0; right: 0; bottom: 0;
+  padding: 10px 14px;
+  background: linear-gradient(transparent, rgba(0, 0, 0, 0.85));
+}
+.stadium-card .card-name { font-size: 24px; font-weight: 900; }
+.stadium-card .card-desc { font-size: 14px; opacity: 0.85; }
+.stadium-card.focused, .stadium-card:hover { border-color: #fff; }

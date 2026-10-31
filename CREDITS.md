@@ -18,6 +18,13 @@ None. All six cars, the arena, the ball and the garage are built from simple
 shapes in code (`src/entities/CarModel.ts`, shapes set in `src/config/cars.ts`),
 so there are no model files to credit.
 
-## Music
+## Sounds and music
 
-The background music loop will be synthesized in code (no outside file).
+None from outside. Every sound effect (engine, boost, kick, horn, crowd, birds,
+wind...) and the background music loop are generated in code with the browser's
+Web Audio synthesizer (`src/core/AudioSynth.ts`) and played with Howler.js.
+
+## Stadium scenery
+
+Sky, stands, crowd, trees, pine trees, skyscrapers and field patterns are all
+built in code (`src/entities/Stadium.ts`, settings in `src/config/stadiums.ts`).

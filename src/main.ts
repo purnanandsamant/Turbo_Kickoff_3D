@@ -25,7 +25,7 @@ async function main(): Promise<void> {
     // If the tab was hidden for a while, don't try to catch up all at once.
     const dt = Math.min((now - last) / 1000, 0.25);
     last = now;
-    accumulator += dt;
+    accumulator += dt * game.timeScale; // slow motion = fewer physics steps
 
     while (accumulator >= step) {
       game.fixedUpdate();
