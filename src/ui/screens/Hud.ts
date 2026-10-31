@@ -8,6 +8,8 @@ export class Hud {
   private clock = document.createElement('div');
   private banner = document.createElement('div');
   private bannerTimeLeft = 0;
+  private ballCamLabels: HTMLDivElement[] = [];
+  private divider = document.createElement('div');
 
   constructor(playerColors: string[]) {
     this.root.className = 'hud';
@@ -51,7 +53,17 @@ export class Hud {
       el.appendChild(value);
       this.root.appendChild(el);
       this.gauges.push({ el, value });
+
+      const label = document.createElement('div');
+      label.className = `ballcam-label ${i === 0 ? 'left' : 'right'}`;
+      label.textContent = 'BALL CAM';
+      this.root.appendChild(label);
+      this.ballCamLabels.push(label);
     });
+
+    // A line down the middle between the two players' views.
+    this.divider.className = 'split-divider';
+    this.root.appendChild(this.divider);
 
     document.body.appendChild(this.root);
   }
@@ -60,6 +72,15 @@ export class Hud {
     const g = this.gauges[player];
     g.el.style.setProperty('--fill', `${amount}%`);
     setText(g.value, String(Math.floor(amount)));
+  }
+
+  setBallCam(player: number, on: boolean): void {
+    this.ballCamLabels[player].classList.toggle('on', on);
+  }
+
+  // Hide the in-match pieces during the stadium fly-over.
+  setSplit(split: boolean): void {
+    this.root.classList.toggle('intro', !split);
   }
 
   setScore(score: number[]): void {

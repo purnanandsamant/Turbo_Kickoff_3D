@@ -19,6 +19,10 @@ export class Car {
   isBoosting = false;
   onWheels = false;
   gripMultiplier = 1; // stadiums can make this lower for slippery fields
+  landedImpact = 0;   // set to the fall speed on the step the car lands; the game resets it
+
+  private airTime = 0;
+  private fallSpeed = 0;
 
   private timeSinceJump = 99;
   private canFlip = false;
@@ -65,7 +69,9 @@ export class Car {
         // Low friction: our driving code decides how the car moves, not the tires.
         .setFriction(0.2)
         .setFrictionCombineRule(RAPIER.CoefficientCombineRule.Min)
-        .setRestitution(0.2),
+        .setRestitution(0.2)
+        // Tell us when the car bumps into things (for camera shake).
+        .setActiveEvents(RAPIER.ActiveEvents.COLLISION_EVENTS),
       this.body,
     );
 
@@ -111,6 +117,15 @@ export class Car {
 
     this.timeSinceJump += dt;
     this.onWheels = this.checkOnWheels();
+
+    // Notice landings: how fast were we falling when the wheels touched down?
+    if (!this.onWheels) {
+      this.airTime += dt;
+      this.fallSpeed = Math.max(0, -this.vel.y);
+    } else {
+      if (this.airTime > 0.3) this.landedImpact = this.fallSpeed;
+      this.airTime = 0;
+    }
 
     // Boost meter: drains while boosting, slowly refills when you let go.
     // (No refilling while the button is held, or an empty meter would

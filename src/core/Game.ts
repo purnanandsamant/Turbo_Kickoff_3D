@@ -1,6 +1,5 @@
 import * as THREE from 'three';
-import { OrbitControls } from 'three/addons/controls/OrbitControls.js';
-import { ARENA_LOOK, BALL, BALL_HITS, FIELD, KICKOFF, MATCH, PHYSICS } from '../config/game';
+import { ARENA_LOOK, BALL, BALL_HITS, CAMERA, FIELD, KICKOFF, MATCH, PHYSICS } from '../config/game';
 import { CARS, DEFAULT_PAINT, PAINT_COLORS } from '../config/cars';
 import { Physics } from './Physics';
 import { Input } from './Input';
@@ -9,14 +8,15 @@ import { Arena } from '../entities/Arena';
 import { Ball } from '../entities/Ball';
 import { Car } from '../entities/Car';
 import { BoostPads } from '../entities/BoostPads';
+import { CameraRig } from '../fx/CameraRig';
 import { Hud, formatTime } from '../ui/screens/Hud';
 import { ResultsScreen } from '../ui/screens/Results';
 import { PauseScreen } from '../ui/screens/Pause';
 
 // The different situations the game can be in.
-//   countdown -> playing -> goal -> countdown -> ... -> results
+//   intro -> countdown -> playing -> goal -> countdown -> ... -> results
 // 'title' and 'garage' arrive with the menus in Milestone 5.
-export type GameState = 'title' | 'garage' | 'countdown' | 'playing' | 'goal' | 'paused' | 'results';
+export type GameState = 'title' | 'garage' | 'intro' | 'countdown' | 'playing' | 'goal' | 'paused' | 'results';
 
 const STEP = 1 / PHYSICS.stepsPerSecond;
 
@@ -30,8 +30,10 @@ export class Game {
 
   readonly renderer: THREE.WebGLRenderer;
   readonly scene = new THREE.Scene();
-  readonly camera: THREE.PerspectiveCamera;
-  private controls: OrbitControls;
+  // One follow camera per player, plus a camera for the stadium fly-over.
+  private rigs = [new CameraRig(), new CameraRig()];
+  private introCamera = new THREE.PerspectiveCamera(50, 1, 0.1, 500);
+  private introTime = 0;
 
   private arena: Arena;
   private ball: Ball;
@@ -55,15 +57,9 @@ export class Game {
     document.getElementById('app')!.appendChild(this.renderer.domElement);
 
     this.scene.background = new THREE.Color(ARENA_LOOK.skyColor);
-
-    // ---- Camera: a view from high above the side of the field ----
-    // (Milestone 4 replaces this with a follow camera for each player.)
-    this.camera = new THREE.PerspectiveCamera(55, window.innerWidth / window.innerHeight, 0.1, 500);
-    this.camera.position.set(0, 55, 75);
-    this.controls = new OrbitControls(this.camera, this.renderer.domElement);
-    this.controls.target.set(0, 0, 0);
-    this.controls.enableDamping = true;
-    this.controls.maxPolarAngle = Math.PI / 2 - 0.05; // don't look from under the floor
+    // The sun doesn't move, so its shadows only need drawing once per frame,
+    // not once for each half of the split screen.
+    this.renderer.shadowMap.autoUpdate = false;
 
     this.addLights();
 
@@ -89,10 +85,10 @@ export class Game {
 
     // ---- Screens ----
     this.hud = new Hud(this.playerColors);
-    this.results = new ResultsScreen(() => this.startMatch());
-    this.pause = new PauseScreen(() => this.togglePause(), () => this.startMatch());
+    this.results = new ResultsScreen(() => this.startMatch(false));
+    this.pause = new PauseScreen(() => this.togglePause(), () => this.startMatch(false));
 
-    this.startMatch();
+    this.startMatch(true);
     window.addEventListener('resize', () => this.onResize());
   }
 
@@ -117,14 +113,20 @@ export class Game {
 
   // ---------- Match flow ----------
 
-  // A fresh match: 0-0, full clock, new stats.
-  startMatch(): void {
+  // A fresh match: 0-0, full clock, new stats. The first match starts with a
+  // fly-over of the stadium; rematches skip it and go straight to kickoff.
+  startMatch(withIntro: boolean): void {
     this.match = new Match();
     for (const car of this.cars) car.boostUsed = 0;
     this.hud.setScore(this.match.score);
     this.results.hide();
     this.pause.hide();
     this.kickoff();
+    if (withIntro) {
+      this.state = 'intro';
+      this.introTime = 0;
+      this.hud.hideBanner();
+    }
   }
 
   // Ball to the middle, cars to their spots, then 3-2-1-GO.
@@ -134,6 +136,10 @@ export class Game {
     this.cars[1].placeAt(KICKOFF.carDistance, 0, Math.PI);  // orange faces -X
     this.boostPads.reset();
     this.match.clearShot();
+    this.cars.forEach((car, i) => {
+      const p = car.body.translation(), r = car.body.rotation();
+      this.rigs[i].snap(new THREE.Vector3(p.x, p.y, p.z), new THREE.Quaternion(r.x, r.y, r.z, r.w));
+    });
     this.state = 'countdown';
     this.stateTimeLeft = MATCH.countdownSeconds;
   }
@@ -142,6 +148,7 @@ export class Game {
     this.matchEndsAfterGoal = this.match.goal(team);
     this.hud.setScore(this.match.score);
     this.hud.showBanner('GOAL!', this.playerColors[team], MATCH.goalCelebrationSeconds);
+    for (const rig of this.rigs) rig.addShake(0.8);
     this.state = 'goal';
     this.stateTimeLeft = MATCH.goalCelebrationSeconds;
   }
@@ -170,15 +177,28 @@ export class Game {
     if (this.input.wasPressed('Escape')) this.togglePause();
     if (this.state === 'paused') return;
     if (this.state === 'results') {
-      if (this.input.wasPressed('Enter') || this.input.wasPressed('Space')) this.startMatch();
+      if (this.input.wasPressed('Enter') || this.input.wasPressed('Space')) this.startMatch(false);
       return;
+    }
+    if (this.state === 'intro') {
+      // The fly-over ends on its own, or players can skip it.
+      this.introTime += STEP;
+      const skip = this.input.wasPressed('Enter') || this.input.wasPressed('Space');
+      if (skip || this.introTime >= CAMERA.introSeconds) this.state = 'countdown';
     }
 
     this.updateTimers();
 
-    // Cars are locked in place during the countdown.
+    // Cars are locked in place during the intro and countdown.
     const carsCanDrive = this.state === 'playing' || this.state === 'goal';
-    if (carsCanDrive) this.cars.forEach((car, i) => car.update(this.input.getControls(i), STEP));
+    this.cars.forEach((car, i) => {
+      const controls = this.input.getControls(i);
+      if (controls.ballCam && this.state !== 'intro') this.rigs[i].ballCam = !this.rigs[i].ballCam;
+      if (carsCanDrive) car.update(controls, STEP);
+      // A hard landing gives a little bump.
+      if (car.landedImpact > 6) this.rigs[i].addShake(Math.min(car.landedImpact / 40, 0.4));
+      car.landedImpact = 0;
+    });
     this.boostPads.update(this.cars, STEP);
 
     this.physics.step();
@@ -227,6 +247,16 @@ export class Game {
   // give the ball an extra kick - faster cars (and boosting cars) hit harder -
   // and let the match count shots and saves.
   private onContact(h1: number, h2: number): void {
+    const carA = this.cars.findIndex((c) => c.collider.handle === h1);
+    const carB = this.cars.findIndex((c) => c.collider.handle === h2);
+    if (carA >= 0 && carB >= 0) {
+      // Two cars crashed: shake both cameras, more for faster crashes.
+      const va = this.cars[carA].body.linvel(), vb = this.cars[carB].body.linvel();
+      const crash = Math.hypot(va.x - vb.x, va.y - vb.y, va.z - vb.z);
+      for (const rig of this.rigs) rig.addShake(Math.min(crash / 60, 0.6));
+      return;
+    }
+
     const ballHandle = this.ball.collider.handle;
     if (h1 !== ballHandle && h2 !== ballHandle) return;
     const other = h1 === ballHandle ? h2 : h1;
@@ -241,6 +271,7 @@ export class Game {
     dir.normalize();
     const strength = car.speed * BALL_HITS.speedBonus + (car.isBoosting ? BALL_HITS.boostBonus : 0);
     this.ball.body.applyImpulse(dir.multiplyScalar(strength * BALL.mass), true);
+    if (car.speed > 20) this.rigs[team].addShake(Math.min((car.speed - 20) / 50, 0.5));
 
     if (this.state === 'playing') this.match.ballTouched(team, b, this.ball.body.linvel());
   }
@@ -254,12 +285,49 @@ export class Game {
     this.boostPads.render(dt);
     this.updateHud(dt);
 
-    this.controls.update();
-    this.renderer.render(this.scene, this.camera);
+    this.renderer.shadowMap.needsUpdate = true; // draw shadows once this frame
+    if (this.state === 'intro') this.renderIntro();
+    else this.renderSplitScreen(dt);
+  }
+
+  // Two side-by-side views, one per player.
+  private renderSplitScreen(dt: number): void {
+    const w = window.innerWidth, h = window.innerHeight;
+    const half = Math.floor(w / 2);
+    const paused = this.state === 'paused';
+    this.renderer.setScissorTest(true);
+    this.rigs.forEach((rig, i) => {
+      const car = this.cars[i];
+      if (!paused) rig.update(dt, car.mesh.position, car.mesh.quaternion, this.ball.mesh.position, car.isBoosting);
+      const x = i * half;
+      const width = i === 0 ? half : w - half;
+      rig.setAspect(width / h);
+      this.renderer.setViewport(x, 0, width, h);
+      this.renderer.setScissor(x, 0, width, h);
+      this.renderer.render(this.scene, rig.camera);
+    });
+    this.renderer.setScissorTest(false);
+  }
+
+  // A slow sweep around the stadium, swooping down toward the field.
+  private renderIntro(): void {
+    const t = Math.min(this.introTime / CAMERA.introSeconds, 1);
+    const ease = t * t * (3 - 2 * t);           // smooth start and stop
+    const angle = Math.PI * 0.85 - ease * Math.PI * 1.1;
+    const radius = 85 - ease * 25;
+    const height = 45 - ease * 27;
+    this.introCamera.position.set(Math.cos(angle) * radius, height, Math.sin(angle) * radius);
+    this.introCamera.lookAt(0, 0, 0);
+    this.introCamera.aspect = window.innerWidth / window.innerHeight;
+    this.introCamera.updateProjectionMatrix();
+    this.renderer.setViewport(0, 0, window.innerWidth, window.innerHeight);
+    this.renderer.render(this.scene, this.introCamera);
   }
 
   private updateHud(dt: number): void {
     this.cars.forEach((car, i) => this.hud.setBoost(i, car.boost));
+    this.rigs.forEach((rig, i) => this.hud.setBallCam(i, rig.ballCam));
+    this.hud.setSplit(this.state !== 'intro');
     const m = this.match;
     if (!m.timed) this.hud.setClock(`First to ${MATCH.goalsToWin}`, false);
     else if (m.overtime) this.hud.setClock(`+${formatTime(m.overtimeSeconds)}`, true);
@@ -278,8 +346,6 @@ export class Game {
   }
 
   private onResize(): void {
-    this.camera.aspect = window.innerWidth / window.innerHeight;
-    this.camera.updateProjectionMatrix();
     this.renderer.setSize(window.innerWidth, window.innerHeight);
   }
 

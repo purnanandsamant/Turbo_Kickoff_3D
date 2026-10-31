@@ -39,9 +39,43 @@ html, body {
 .boost-gauge.left { left: 24px; }
 .boost-gauge.right { right: 24px; }
 
+.ballcam-label {
+  position: fixed;
+  bottom: 144px;
+  padding: 4px 10px;
+  border-radius: 8px;
+  background: rgba(15, 18, 24, 0.8);
+  font-size: 16px;
+  font-weight: 800;
+  letter-spacing: 1px;
+  opacity: 0;
+  transition: opacity 0.2s;
+  pointer-events: none;
+}
+.ballcam-label.on { opacity: 1; }
+.ballcam-label.left { left: 24px; }
+.ballcam-label.right { right: 24px; }
+
+.split-divider {
+  position: fixed;
+  top: 0;
+  bottom: 0;
+  left: 50%;
+  width: 4px;
+  transform: translateX(-50%);
+  background: rgba(15, 18, 24, 0.9);
+  pointer-events: none;
+}
+
+/* During the stadium fly-over, only the scoreboard stays on screen. */
+.hud.intro .boost-gauge,
+.hud.intro .ballcam-label,
+.hud.intro .split-divider { display: none; }
+
 /* Scoreboard: [blue score] [clock] [orange score] */
 .scoreboard {
   position: fixed;
+  z-index: 2; /* sit on top of the split-screen divider */
   top: 16px;
   left: 50%;
   transform: translateX(-50%);
@@ -99,6 +133,7 @@ html, body {
 .overlay {
   position: fixed;
   inset: 0;
+  z-index: 3; /* above the scoreboard and HUD */
   display: grid;
   place-items: center;
   background: rgba(10, 12, 18, 0.55);
@@ -137,17 +172,20 @@ html, body {
 .big-button:hover, .big-button:focus-visible { filter: brightness(1.1); outline: 3px solid #fff; }
 .hint { margin: 12px 0 0; opacity: 0.6; font-size: 16px; }
 
-/* Small help box at the bottom (temporary, until the real menus arrive) */
-#help {
+/* Controls list in the pause menu */
+.controls-help { margin: 8px 0 16px; border-collapse: collapse; font-size: 17px; text-align: left; }
+.controls-help th, .controls-help td { padding: 4px 12px; }
+.controls-help th { opacity: 0.7; font-weight: 500; }
+.controls-help td { font-weight: 700; }
+
+/* Tiny "keys held" readout in the corner (temporary keyboard check) */
+#keys-check {
   position: fixed;
-  left: 50%;
-  bottom: 16px;
-  transform: translateX(-50%);
-  text-align: center;
-  padding: 10px 14px;
-  border-radius: 10px;
-  background: rgba(0, 0, 0, 0.45);
-  font-size: 16px;
-  line-height: 1.5;
+  left: 8px;
+  top: 8px;
+  padding: 3px 8px;
+  border-radius: 6px;
+  background: rgba(0, 0, 0, 0.4);
+  font-size: 12px;
   pointer-events: none;
 }

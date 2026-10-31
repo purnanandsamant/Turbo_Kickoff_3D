@@ -102,6 +102,20 @@ export const KICKOFF = {
   ballHeight: 6,   // the ball drops in from this height during the countdown
 };
 
+// ---- Cameras ----
+export const CAMERA = {
+  distance: 11,      // how far behind the car
+  height: 4.5,       // how high above the car
+  lookAhead: 4,      // look a little in front of the car
+  turnSmoothing: 6,  // how quickly the camera swings around behind the car
+  heightSmoothing: 5,
+  fov: 70,           // field of view (how wide the camera sees)
+  boostFov: 80,      // wider while boosting, to feel faster
+  shake: true,       // set to false to turn off camera shake
+  shakeAmount: 0.7,  // how far the camera jiggles on a big hit
+  introSeconds: 4,   // stadium fly-over before the first kickoff
+};
+
 // ---- Physics ----
 export const PHYSICS = {
   gravity: -30,          // stronger than real life so things feel snappy
