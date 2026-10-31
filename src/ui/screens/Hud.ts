@@ -10,6 +10,7 @@ export class Hud {
   private bannerTimeLeft = 0;
   private ballCamLabels: HTMLDivElement[] = [];
   private divider = document.createElement('div');
+  private teamBoxes: HTMLDivElement[] = [];
 
   constructor(playerColors: string[]) {
     this.root.className = 'hud';
@@ -34,6 +35,7 @@ export class Hud {
       score.textContent = '0';
       team.append(symbol, score);
       this.scores.push(score);
+      this.teamBoxes.push(team);
       if (i === 1) board.appendChild(this.clock);
       board.appendChild(team);
     });
@@ -72,6 +74,19 @@ export class Hud {
     const g = this.gauges[player];
     g.el.style.setProperty('--fill', `${amount}%`);
     setText(g.value, String(Math.floor(amount)));
+  }
+
+  // Use the players' paint colors for the scoreboard and boost gauges.
+  setColors(colors: string[]): void {
+    colors.forEach((c, i) => {
+      this.teamBoxes[i].style.background = c;
+      this.gauges[i].el.style.setProperty('--player-color', c);
+    });
+  }
+
+  // Hide everything while the menus are up.
+  setVisible(visible: boolean): void {
+    this.root.hidden = !visible;
   }
 
   setBallCam(player: number, on: boolean): void {

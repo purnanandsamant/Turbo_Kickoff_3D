@@ -1,51 +1,63 @@
 import * as THREE from 'three';
-import { ARENA_LOOK, BALL, BALL_HITS, CAMERA, FIELD, KICKOFF, MATCH, PHYSICS } from '../config/game';
-import { CARS, DEFAULT_PAINT, PAINT_COLORS } from '../config/cars';
+import { ARENA_LOOK, BALL, BALL_HITS, CAMERA, FIELD, KICKOFF, MATCH, MATCH_LENGTHS, PHYSICS } from '../config/game';
+import { BOOST_TRAILS, CARS, PAINT_COLORS } from '../config/cars';
 import { Physics } from './Physics';
 import { Input } from './Input';
 import { Match, goalContaining } from './Match';
+import { Loadout, SaveState, loadSave, writeSave } from './SaveData';
 import { Arena } from '../entities/Arena';
 import { Ball } from '../entities/Ball';
 import { Car } from '../entities/Car';
 import { BoostPads } from '../entities/BoostPads';
+import { TeamSymbol } from '../entities/CarModel';
 import { CameraRig } from '../fx/CameraRig';
+import { Particles } from '../fx/Particles';
 import { Hud, formatTime } from '../ui/screens/Hud';
 import { ResultsScreen } from '../ui/screens/Results';
 import { PauseScreen } from '../ui/screens/Pause';
+import { TitleScreen } from '../ui/screens/Title';
+import { ModeSelectScreen } from '../ui/screens/ModeSelect';
+import { GarageScreen } from '../ui/screens/Garage';
 
 // The different situations the game can be in.
-//   intro -> countdown -> playing -> goal -> countdown -> ... -> results
-// 'title' and 'garage' arrive with the menus in Milestone 5.
-export type GameState = 'title' | 'garage' | 'intro' | 'countdown' | 'playing' | 'goal' | 'paused' | 'results';
+//   title -> mode -> garage -> intro -> countdown -> playing -> goal -> countdown -> ... -> results
+export type GameState = 'title' | 'mode' | 'garage' | 'intro' | 'countdown' | 'playing' | 'goal' | 'paused' | 'results';
 
 const STEP = 1 / PHYSICS.stepsPerSecond;
+const SYMBOLS: TeamSymbol[] = ['circle', 'triangle']; // Player 1, Player 2
 
 // The Game owns the 3D scene, the physics world and everything in them,
 // and decides what happens next (the "state machine").
 export class Game {
-  state: GameState = 'countdown';
+  state: GameState = 'title';
   private stateTimeLeft = 0;           // seconds left in the countdown or goal celebration
   private pausedFrom: GameState = 'playing';
   private matchEndsAfterGoal = false;
+  private save: SaveState;
 
   readonly renderer: THREE.WebGLRenderer;
   readonly scene = new THREE.Scene();
-  // One follow camera per player, plus a camera for the stadium fly-over.
+  // One follow camera per player, plus a camera for fly-overs and menus.
   private rigs = [new CameraRig(), new CameraRig()];
   private introCamera = new THREE.PerspectiveCamera(50, 1, 0.1, 500);
   private introTime = 0;
+  private menuTime = 0;
 
   private arena: Arena;
   private ball: Ball;
   private cars: Car[] = [];
   private boostPads: BoostPads;
+  private particles = new Particles();
   match = new Match();
 
-  private playerNames: string[];
-  private playerColors: string[];
+  private playerNames: string[] = [];
+  private playerColors: string[] = [];
   private hud: Hud;
   private results: ResultsScreen;
   private pause: PauseScreen;
+  private title: TitleScreen;
+  private modeSelect: ModeSelectScreen;
+  private garage: GarageScreen;
 
   constructor(private physics: Physics, private input: Input) {
     // ---- Renderer ----
@@ -54,13 +66,12 @@ export class Game {
     this.renderer.setSize(window.innerWidth, window.innerHeight);
     this.renderer.shadowMap.enabled = true;
     this.renderer.shadowMap.type = THREE.PCFShadowMap; // smooth shadow edges
-    document.getElementById('app')!.appendChild(this.renderer.domElement);
-
-    this.scene.background = new THREE.Color(ARENA_LOOK.skyColor);
     // The sun doesn't move, so its shadows only need drawing once per frame,
     // not once for each half of the split screen.
     this.renderer.shadowMap.autoUpdate = false;
+    document.getElementById('app')!.appendChild(this.renderer.domElement);
 
+    this.scene.background = new THREE.Color(ARENA_LOOK.skyColor);
     this.addLights();
 
     // ---- The world ----
@@ -72,23 +83,35 @@ export class Game {
 
     this.ball = new Ball(physics);
     this.scene.add(this.ball.mesh);
-
-    // Two cars for now (Milestone 5 lets players pick their own in the garage).
-    const paints = [DEFAULT_PAINT.player1, DEFAULT_PAINT.player2].map((id) => PAINT_COLORS.find((p) => p.id === id)!);
-    this.playerNames = paints.map((p) => p.name);
-    this.playerColors = paints.map((p) => p.hex);
-    for (const color of this.playerColors) {
-      const car = new Car(physics, CARS.find((c) => c.id === 'taxi')!, color);
-      this.cars.push(car);
-      this.scene.add(car.mesh);
-    }
+    this.scene.add(this.particles.group);
 
     // ---- Screens ----
-    this.hud = new Hud(this.playerColors);
-    this.results = new ResultsScreen(() => this.startMatch(false));
-    this.pause = new PauseScreen(() => this.togglePause(), () => this.startMatch(false));
+    this.hud = new Hud(['#ffffff', '#ffffff']);
+    this.results = new ResultsScreen({
+      rematch: () => this.startMatch(false),
+      changeCars: () => this.showGarage(),
+      mainMenu: () => this.showTitle(),
+    });
+    this.pause = new PauseScreen({
+      resume: () => this.togglePause(),
+      restart: () => this.startMatch(false),
+      quit: () => this.showTitle(),
+    });
+    this.title = new TitleScreen(() => this.showModeSelect());
+    this.modeSelect = new ModeSelectScreen(
+      (length) => {
+        this.save.matchLength = length;
+        writeSave(this.save);
+        this.showGarage();
+      },
+      () => this.showTitle(),
+    );
+    this.garage = new GarageScreen((loadouts) => this.startFromGarage(loadouts), () => this.showModeSelect());
 
-    this.startMatch(true);
+    // Bring back each player's last car choices.
+    this.save = loadSave();
+    this.setupPlayers(this.save.loadouts);
+    this.showTitle();
     window.addEventListener('resize', () => this.onResize());
   }
 
@@ -111,16 +134,75 @@ export class Game {
     this.scene.add(sun);
   }
 
-  // ---------- Match flow ----------
+  // ---------- Menus ----------
 
-  // A fresh match: 0-0, full clock, new stats. The first match starts with a
-  // fly-over of the stadium; rematches skip it and go straight to kickoff.
-  startMatch(withIntro: boolean): void {
-    this.match = new Match();
-    for (const car of this.cars) car.boostUsed = 0;
-    this.hud.setScore(this.match.score);
+  private hideAllScreens(): void {
+    this.title.hide();
+    this.modeSelect.hide();
+    this.garage.hide();
     this.results.hide();
     this.pause.hide();
+  }
+
+  showTitle(): void {
+    this.hideAllScreens();
+    this.hud.setVisible(false);
+    this.hud.hideBanner();
+    this.placeForKickoff();
+    this.particles.clear();
+    this.state = 'title';
+    this.title.show();
+  }
+
+  showModeSelect(): void {
+    this.hideAllScreens();
+    this.state = 'mode';
+    this.modeSelect.show(this.save.matchLength);
+  }
+
+  showGarage(): void {
+    this.hideAllScreens();
+    this.hud.setVisible(false);
+    this.state = 'garage';
+    this.garage.open(this.save.loadouts);
+  }
+
+  private startFromGarage(loadouts: Loadout[]): void {
+    this.save.loadouts = loadouts;
+    writeSave(this.save);
+    this.setupPlayers(loadouts);
+    this.hideAllScreens();
+    this.startMatch(true);
+  }
+
+  // Build both players' cars from their garage choices.
+  private setupPlayers(loadouts: Loadout[]): void {
+    for (const car of this.cars) car.dispose();
+    const paints = loadouts.map((l) => PAINT_COLORS.find((p) => p.id === l.paint)!);
+    this.playerNames = paints.map((p) => p.name);
+    this.playerColors = paints.map((p) => p.hex);
+    this.cars = loadouts.map((l, i) => {
+      const car = new Car(this.physics, CARS.find((c) => c.id === l.car)!, this.playerColors[i], SYMBOLS[i]);
+      car.trail = BOOST_TRAILS.find((t) => t.id === l.trail)!;
+      this.scene.add(car.mesh);
+      return car;
+    });
+    this.hud.setColors(this.playerColors);
+    this.arena.setGoalColors(this.playerColors[0], this.playerColors[1]);
+    this.placeForKickoff();
+  }
+
+  // ---------- Match flow ----------
+
+  // A fresh match: 0-0, full clock, new stats. Coming from the garage starts
+  // with a fly-over of the stadium; rematches go straight to kickoff.
+  startMatch(withIntro: boolean): void {
+    const length = MATCH_LENGTHS.find((m) => m.id === this.save.matchLength) ?? MATCH_LENGTHS[1];
+    this.match = new Match({ lengthSeconds: length.seconds, goalsToWin: length.goalsToWin });
+    for (const car of this.cars) car.boostUsed = 0;
+    this.hud.setScore(this.match.score);
+    this.hud.setVisible(true);
+    this.hideAllScreens();
     this.kickoff();
     if (withIntro) {
       this.state = 'intro';
@@ -129,17 +211,22 @@ export class Game {
     }
   }
 
-  // Ball to the middle, cars to their spots, then 3-2-1-GO.
-  private kickoff(): void {
+  // Ball to the middle, cars to their spots, cameras behind the cars.
+  private placeForKickoff(): void {
     this.ball.reset(new THREE.Vector3(0, KICKOFF.ballHeight, 0));
-    this.cars[0].placeAt(-KICKOFF.carDistance, 0, 0);       // blue faces +X
-    this.cars[1].placeAt(KICKOFF.carDistance, 0, Math.PI);  // orange faces -X
+    this.cars[0].placeAt(-KICKOFF.carDistance, 0, 0);       // Player 1 faces +X
+    this.cars[1].placeAt(KICKOFF.carDistance, 0, Math.PI);  // Player 2 faces -X
     this.boostPads.reset();
-    this.match.clearShot();
     this.cars.forEach((car, i) => {
-      const p = car.body.translation(), r = car.body.rotation();
-      this.rigs[i].snap(new THREE.Vector3(p.x, p.y, p.z), new THREE.Quaternion(r.x, r.y, r.z, r.w));
+      car.render(1, 0);
+      this.rigs[i].snap(car.mesh.position, car.mesh.quaternion);
     });
+  }
+
+  // Everything back to kickoff, then 3-2-1-GO.
+  private kickoff(): void {
+    this.placeForKickoff();
+    this.match.clearShot();
     this.state = 'countdown';
     this.stateTimeLeft = MATCH.countdownSeconds;
   }
@@ -174,10 +261,22 @@ export class Game {
   // ---------- Every physics step (60 times per second) ----------
 
   fixedUpdate(): void {
-    if (this.input.wasPressed('Escape')) this.togglePause();
-    if (this.state === 'paused') return;
-    if (this.state === 'results') {
-      if (this.input.wasPressed('Enter') || this.input.wasPressed('Space')) this.startMatch(false);
+    // Menus only need input; the world stands still behind them.
+    switch (this.state) {
+      case 'title': this.title.handle(this.input.menuActions()); return;
+      case 'mode': this.modeSelect.handle(this.input.menuActions()); return;
+      case 'garage': this.garage.handle(this.input); return;
+      case 'results': this.results.handle(this.input.menuActions()); return;
+      case 'paused': {
+        const actions = this.input.menuActions();
+        if (actions.has('back')) this.togglePause();
+        else this.pause.handle(actions);
+        return;
+      }
+    }
+
+    if (this.input.wasPressed('Escape') && this.state !== 'intro') {
+      this.togglePause();
       return;
     }
     if (this.state === 'intro') {
@@ -231,7 +330,7 @@ export class Game {
     const b = this.ball.body.translation();
     this.match.ballMoved(b, this.ball.body.linvel());
 
-    // The goal at +X is attacked by team 0 (blue), the goal at -X by team 1.
+    // The goal at +X is attacked by Player 1, the goal at -X by Player 2.
     const goalEnd = goalContaining(b);
     if (goalEnd !== 0) {
       this.onGoal(goalEnd === 1 ? 0 : 1);
@@ -280,13 +379,23 @@ export class Game {
 
   // alpha = how far between physics steps we are; dt = seconds since last frame.
   render(alpha: number, dt: number): void {
+    if (this.state === 'garage') {
+      this.garage.render(this.renderer, dt);
+      return;
+    }
+
     this.ball.render(alpha);
     for (const car of this.cars) car.render(alpha, dt);
     this.boostPads.render(dt);
+    if (this.state !== 'paused') {
+      for (const car of this.cars) car.emitTrail(this.particles, dt);
+      this.particles.update(dt, window.innerHeight);
+    }
     this.updateHud(dt);
 
     this.renderer.shadowMap.needsUpdate = true; // draw shadows once this frame
-    if (this.state === 'intro') this.renderIntro();
+    if (this.state === 'title' || this.state === 'mode') this.renderMenuBackground(dt);
+    else if (this.state === 'intro') this.renderIntro();
     else this.renderSplitScreen(dt);
   }
 
@@ -314,8 +423,16 @@ export class Game {
     const t = Math.min(this.introTime / CAMERA.introSeconds, 1);
     const ease = t * t * (3 - 2 * t);           // smooth start and stop
     const angle = Math.PI * 0.85 - ease * Math.PI * 1.1;
-    const radius = 85 - ease * 25;
-    const height = 45 - ease * 27;
+    this.renderFullScreen(angle, 85 - ease * 25, 45 - ease * 27);
+  }
+
+  // Behind the menus, the camera slowly circles the stadium.
+  private renderMenuBackground(dt: number): void {
+    this.menuTime += dt;
+    this.renderFullScreen(this.menuTime * 0.08, 80, 30);
+  }
+
+  private renderFullScreen(angle: number, radius: number, height: number): void {
     this.introCamera.position.set(Math.cos(angle) * radius, height, Math.sin(angle) * radius);
     this.introCamera.lookAt(0, 0, 0);
     this.introCamera.aspect = window.innerWidth / window.innerHeight;
@@ -329,7 +446,7 @@ export class Game {
     this.rigs.forEach((rig, i) => this.hud.setBallCam(i, rig.ballCam));
     this.hud.setSplit(this.state !== 'intro');
     const m = this.match;
-    if (!m.timed) this.hud.setClock(`First to ${MATCH.goalsToWin}`, false);
+    if (!m.timed) this.hud.setClock(`First to ${m.rules.goalsToWin}`, false);
     else if (m.overtime) this.hud.setClock(`+${formatTime(m.overtimeSeconds)}`, true);
     else this.hud.setClock(formatTime(m.timeLeft), false);
     if (this.state !== 'paused') this.hud.update(dt);
@@ -353,5 +470,10 @@ export class Game {
 
   debugPlaceBall(x: number, y: number, z: number, vx = 0, vy = 0, vz = 0): void {
     this.ball.reset(new THREE.Vector3(x, y, z), new THREE.Vector3(vx, vy, vz));
+  }
+
+  // Skip the menus and start a match with the saved choices.
+  debugQuickStart(): void {
+    this.startFromGarage(this.save.loadouts);
   }
 }

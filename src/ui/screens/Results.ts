@@ -1,11 +1,19 @@
 import { PlayerStats } from '../../core/Match';
+import { MenuAction } from '../../core/Input';
+import { ButtonMenu } from '../menu';
 
-// The end-of-match screen: winner, final score, stats and a Rematch button.
-// (Milestone 5 adds "Change cars" and "Main menu".)
+export interface ResultsActions {
+  rematch: () => void;
+  changeCars: () => void;
+  mainMenu: () => void;
+}
+
+// The end-of-match screen: winner, final score, stats and what to do next.
 export class ResultsScreen {
   private root = document.createElement('div');
+  private menu: ButtonMenu | null = null;
 
-  constructor(private onRematch: () => void) {
+  constructor(private actions: ResultsActions) {
     this.root.className = 'overlay results';
     this.root.hidden = true;
     document.body.appendChild(this.root);
@@ -36,14 +44,23 @@ export class ResultsScreen {
           ${row('Saves', (s) => s.saves)}
           ${row('Boost used', (s) => Math.round(s.boostUsed))}
         </table>
-        <button class="big-button">Rematch</button>
-        <p class="hint">Press Enter or Space</p>
+        <button class="big-button" data-action="rematch">Rematch</button>
+        <button class="big-button secondary" data-action="cars">Change cars</button>
+        <button class="big-button secondary" data-action="menu">Main menu</button>
       </div>`;
-    this.root.querySelector('button')!.addEventListener('click', () => this.onRematch());
+    const btn = (a: string) => this.root.querySelector<HTMLButtonElement>(`[data-action="${a}"]`)!;
+    btn('rematch').addEventListener('click', this.actions.rematch);
+    btn('cars').addEventListener('click', this.actions.changeCars);
+    btn('menu').addEventListener('click', this.actions.mainMenu);
+    this.menu = new ButtonMenu([btn('rematch'), btn('cars'), btn('menu')]);
     this.root.hidden = false;
   }
 
   hide(): void {
     this.root.hidden = true;
+  }
+
+  handle(actions: Set<MenuAction>): void {
+    this.menu?.handle(actions);
   }
 }

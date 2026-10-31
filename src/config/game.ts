@@ -39,6 +39,15 @@ export const MATCH = {
   goalCelebrationSeconds: 3,  // time between a goal and the next kickoff
 };
 
+// ---- Match lengths to choose from on the mode select screen ----
+// seconds = play the clock; goalsToWin = first to that many goals (no clock).
+export const MATCH_LENGTHS = [
+  { id: '2min', name: '2 minutes', seconds: 120, goalsToWin: 0 },
+  { id: '3min', name: '3 minutes', seconds: 180, goalsToWin: 0 },
+  { id: '5min', name: '5 minutes', seconds: 300, goalsToWin: 0 },
+  { id: 'first5', name: 'First to 5 goals', seconds: 0, goalsToWin: 5 },
+];
+
 // ---- Extra "oomph" when a car hits the ball ----
 export const BALL_HITS = {
   speedBonus: 0.35, // extra push for every unit of car speed

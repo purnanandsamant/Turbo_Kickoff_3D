@@ -14,6 +14,8 @@ export class Arena {
     color: '#ffffff', transparent: true, opacity: 0.06, depthWrite: false,
   });
   private bandMat = new THREE.MeshStandardMaterial({ color: ARENA_LOOK.wallBandColor });
+  // Net and goal-line materials for the left (-X) and right (+X) goals.
+  private goalMats: { net: THREE.MeshStandardMaterial; line: THREE.MeshBasicMaterial }[] = [];
 
   constructor(private physics: Physics) {
     this.buildGround();
@@ -264,12 +266,20 @@ export class Arena {
     this.group.add(roof);
 
     // The glowing goal line.
-    const glow = new THREE.Mesh(
-      new THREE.PlaneGeometry(0.6, GOAL.width),
-      new THREE.MeshBasicMaterial({ color }),
-    );
+    const lineMat = new THREE.MeshBasicMaterial({ color });
+    const glow = new THREE.Mesh(new THREE.PlaneGeometry(0.6, GOAL.width), lineMat);
     glow.rotation.x = -Math.PI / 2;
     glow.position.set(x0, 0.02, 0);
     this.group.add(glow);
+    this.goalMats.push({ net: netMat, line: lineMat });
+  }
+
+  // Color each goal in the paint of the player who defends it.
+  // left = the goal at -X (Player 1's), right = the goal at +X (Player 2's).
+  setGoalColors(left: string, right: string): void {
+    this.goalMats[0].net.color.set(left);
+    this.goalMats[0].line.color.set(left);
+    this.goalMats[1].net.color.set(right);
+    this.goalMats[1].line.color.set(right);
   }
 }

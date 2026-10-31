@@ -14,7 +14,9 @@ Every outside asset and library used in Turbo Kickoff 3D, with its license.
 
 ## 3D models, textures and sounds
 
-None yet. Milestone 1 builds everything from simple shapes in code.
+None. All six cars, the arena, the ball and the garage are built from simple
+shapes in code (`src/entities/CarModel.ts`, shapes set in `src/config/cars.ts`),
+so there are no model files to credit.
 
 ## Music
 

@@ -45,9 +45,15 @@ export function headingIntoGoal(ball: Vec, vel: Vec, side: number): boolean {
 
 export type ClockResult = 'running' | 'overtime' | 'over';
 
+// How long a match lasts: on the clock, or first to N goals.
+export interface MatchRules {
+  lengthSeconds: number;
+  goalsToWin: number; // 0 = play the clock
+}
+
 export class Match {
   score = [0, 0];
-  timeLeft = MATCH.lengthSeconds;
+  timeLeft: number;
   overtime = false;
   overtimeSeconds = 0;
   stats: PlayerStats[] = [newStats(), newStats()];
@@ -55,9 +61,13 @@ export class Match {
   // The shot currently heading at a goal, and who took it.
   private shotBy: number | null = null;
 
+  constructor(readonly rules: MatchRules = { lengthSeconds: MATCH.lengthSeconds, goalsToWin: MATCH.goalsToWin }) {
+    this.timeLeft = rules.lengthSeconds;
+  }
+
   // True when the match is played on the clock (not "first to N goals").
   get timed(): boolean {
-    return MATCH.goalsToWin === 0;
+    return this.rules.goalsToWin === 0;
   }
 
   // Run the clock. Call only while the ball is in play.
@@ -83,7 +93,7 @@ export class Match {
     this.stats[team].goals++;
     this.shotBy = null;
     if (this.overtime) return true;
-    return !this.timed && this.score[team] >= MATCH.goalsToWin;
+    return !this.timed && this.score[team] >= this.rules.goalsToWin;
   }
 
   // The winning team, or null for a tie (only possible if the match is cut short).

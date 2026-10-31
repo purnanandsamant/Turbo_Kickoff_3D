@@ -1,9 +1,19 @@
+import { MenuAction } from '../../core/Input';
+import { ButtonMenu } from '../menu';
+
+export interface PauseActions {
+  resume: () => void;
+  restart: () => void;
+  quit: () => void;
+}
+
 // The pause menu, with a reminder of the controls.
-// (Settings and Quit to menu arrive in later milestones.)
+// (Settings arrives in Milestone 7.)
 export class PauseScreen {
   private root = document.createElement('div');
+  private menu: ButtonMenu;
 
-  constructor(onResume: () => void, onRestart: () => void) {
+  constructor(actions: PauseActions) {
     this.root.className = 'overlay pause';
     this.root.hidden = true;
     this.root.innerHTML = `
@@ -19,18 +29,28 @@ export class PauseScreen {
         </table>
         <button class="big-button" data-action="resume">Resume</button>
         <button class="big-button secondary" data-action="restart">Restart match</button>
+        <button class="big-button secondary" data-action="quit">Quit to menu</button>
         <p class="hint">Press Esc to resume</p>
       </div>`;
-    this.root.querySelector('[data-action="resume"]')!.addEventListener('click', onResume);
-    this.root.querySelector('[data-action="restart"]')!.addEventListener('click', onRestart);
+    const btn = (a: string) => this.root.querySelector<HTMLButtonElement>(`[data-action="${a}"]`)!;
+    btn('resume').addEventListener('click', actions.resume);
+    btn('restart').addEventListener('click', actions.restart);
+    btn('quit').addEventListener('click', actions.quit);
+    this.menu = new ButtonMenu([btn('resume'), btn('restart'), btn('quit')]);
     document.body.appendChild(this.root);
   }
 
   show(): void {
+    this.menu.select(0);
     this.root.hidden = false;
   }
 
   hide(): void {
     this.root.hidden = true;
+  }
+
+  // Esc is handled by the game (it resumes), so only arrows and confirm here.
+  handle(actions: Set<MenuAction>): void {
+    this.menu.handle(actions);
   }
 }

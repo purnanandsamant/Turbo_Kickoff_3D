@@ -1,9 +1,12 @@
 import * as THREE from 'three';
 import RAPIER from '@dimforge/rapier3d-compat';
 import { BOOST, CAR, DRIVING } from '../config/game';
-import { CarConfig } from '../config/cars';
+import { BOOST_TRAILS, CarConfig, TrailStyle } from '../config/cars';
 import { Physics } from '../core/Physics';
 import { PlayerControls } from '../core/Input';
+import { CarModel, TeamSymbol, buildCarModel, disposeModel } from './CarModel';
+import { Particles } from '../fx/Particles';
+import { BoostTrail } from '../fx/BoostTrail';
 
 const WORLD_UP = new THREE.Vector3(0, 1, 0);
 
@@ -30,11 +33,13 @@ export class Car {
   private flipAxis = new THREE.Vector3();
   private stuckTime = 0;
 
-  // Parts of the model we animate.
-  private frontWheelPivots: THREE.Object3D[] = [];
-  private wheelSpinners: THREE.Object3D[] = [];
-  private flame: THREE.Mesh;
+  // The 3D model and its moving parts.
+  private model: CarModel;
   private steerVisual = 0;
+
+  // Boost trail.
+  trail: TrailStyle = BOOST_TRAILS[0];
+  private boostTrail = new BoostTrail();
 
   // Last two physics positions, for smooth drawing (same idea as Ball).
   private prevPos = new THREE.Vector3();
@@ -49,7 +54,7 @@ export class Car {
   private right = new THREE.Vector3();
   private vel = new THREE.Vector3();
 
-  constructor(private physics: Physics, readonly stats: CarConfig, color: string) {
+  constructor(private physics: Physics, readonly stats: CarConfig, color: string, symbol?: TeamSymbol) {
     const hx = CAR.length / 2, hy = CAR.height / 2, hz = CAR.width / 2;
     const mass = CAR.mass * stats.weight;
 
@@ -75,7 +80,15 @@ export class Car {
       this.body,
     );
 
-    this.flame = this.buildModel(color);
+    this.model = buildCarModel(stats.look, color, symbol);
+    this.mesh.add(this.model.group);
+  }
+
+  // Remove the car from the physics world and free its model.
+  dispose(): void {
+    this.physics.world.removeRigidBody(this.body);
+    this.mesh.removeFromParent();
+    disposeModel(this.mesh);
   }
 
   // ---------- Placing the car ----------
@@ -292,58 +305,23 @@ export class Car {
 
     // Wheels spin with speed and turn with steering.
     const forward = this.vel.dot(this.fwd);
-    for (const s of this.wheelSpinners) s.rotation.z -= (forward / WHEEL_RADIUS) * dt;
-    for (const p of this.frontWheelPivots) p.rotation.y = -this.steerVisual * 0.45;
-
-    this.flame.visible = this.isBoosting;
-    if (this.isBoosting) this.flame.scale.setScalar(0.8 + Math.random() * 0.4);
+    for (const s of this.model.wheelSpinners) s.rotation.z -= (forward / this.model.wheelRadius) * dt;
+    for (const p of this.model.frontWheelPivots) p.rotation.y = -this.steerVisual * 0.45;
   }
 
-  // A simple box car. Milestone 5 swaps in the six real car designs.
-  private buildModel(color: string): THREE.Mesh {
-    const paint = new THREE.MeshStandardMaterial({ color, metalness: 0.3, roughness: 0.35 });
-    const dark = new THREE.MeshStandardMaterial({ color: '#1d2129', roughness: 0.3, metalness: 0.5 });
-    const tire = new THREE.MeshStandardMaterial({ color: '#15171c', roughness: 0.8 });
-
-    const add = (mesh: THREE.Mesh, x: number, y: number, z: number) => {
-      mesh.position.set(x, y, z);
-      mesh.castShadow = true;
-      this.mesh.add(mesh);
-      return mesh;
-    };
-    add(new THREE.Mesh(new THREE.BoxGeometry(CAR.length, 0.7, CAR.width), paint), 0, -0.05, 0);
-    add(new THREE.Mesh(new THREE.BoxGeometry(CAR.length * 0.5, 0.55, CAR.width * 0.85), dark), -0.3, 0.55, 0);
-
-    // Wheels: pivot (turns for steering) > spinner (rolls) > tire mesh.
-    const tireGeo = new THREE.CylinderGeometry(WHEEL_RADIUS, WHEEL_RADIUS, 0.4, 16);
-    tireGeo.rotateX(Math.PI / 2); // lay the cylinder on its side, axle along Z
-    for (const x of [1.3, -1.3]) {
-      for (const z of [1.1, -1.1]) {
-        const pivot = new THREE.Object3D();
-        pivot.position.set(x, -0.35, z);
-        const spinner = new THREE.Object3D();
-        const wheel = new THREE.Mesh(tireGeo, tire);
-        wheel.castShadow = true;
-        spinner.add(wheel);
-        pivot.add(spinner);
-        this.mesh.add(pivot);
-        this.wheelSpinners.push(spinner);
-        if (x > 0) this.frontWheelPivots.push(pivot);
-      }
+  // Shoot boost-trail particles out of the exhaust while boosting.
+  // Runs every frame, after render() has moved the model.
+  emitTrail(particles: Particles, dt: number): void {
+    if (!this.isBoosting) {
+      this.boostTrail.stop();
+      return;
     }
-
-    // Boost flame out the back (Milestone 5 adds proper boost trails).
-    const flameGeo = new THREE.ConeGeometry(0.35, 1.6, 12);
-    flameGeo.rotateZ(Math.PI / 2); // point the cone backward (-X)
-    const flame = new THREE.Mesh(flameGeo, new THREE.MeshBasicMaterial({ color: '#ffb02e' }));
-    flame.position.set(-CAR.length / 2 - 0.8, 0, 0);
-    flame.visible = false;
-    this.mesh.add(flame);
-    return flame;
+    this.mesh.updateMatrixWorld();
+    const origin = this.model.exhaust.clone().applyMatrix4(this.mesh.matrixWorld);
+    const back = new THREE.Vector3(-1, 0, 0).applyQuaternion(this.mesh.quaternion);
+    this.boostTrail.emit(particles, this.trail, origin, back, this.vel, dt);
   }
 }
-
-const WHEEL_RADIUS = 0.5;
 
 function moveToward(value: number, target: number, maxStep: number): number {
   if (value < target) return Math.min(target, value + maxStep);
