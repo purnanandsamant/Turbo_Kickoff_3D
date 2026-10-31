@@ -10,6 +10,8 @@ async function main(): Promise<void> {
   const input = new Input();
   const game = new Game(physics, input);
   document.getElementById('loading')?.remove();
+  // In development only, let automated tests poke at the game from the console.
+  if (import.meta.env.DEV) (window as unknown as { game: Game }).game = game;
 
   // ---- The game loop ----
   // Physics always moves in fixed 1/60 second steps, no matter how fast the
@@ -25,15 +27,14 @@ async function main(): Promise<void> {
     last = now;
     accumulator += dt;
 
-    let steps = 0;
     while (accumulator >= step) {
       game.fixedUpdate();
       accumulator -= step;
-      steps++;
+      // Each key press is handled by exactly one physics step. On a slow
+      // computer one frame can run two steps, and without this a single
+      // press of Jump would jump twice (or Esc would pause AND unpause).
+      input.endStep();
     }
-    // Only forget "just pressed" keys after a physics step has seen them.
-    // (On fast screens some frames have no physics step at all.)
-    if (steps > 0) input.endFrame();
 
     // Draw the scene part-way between the last two physics steps.
     game.render(accumulator / step, dt);

@@ -61,8 +61,8 @@ export class Input {
     };
   }
 
-  // Call once a frame, after the physics steps have read the input.
-  endFrame(): void {
+  // Call after every physics step, so "just pressed" keys are seen only once.
+  endStep(): void {
     this.pressed.clear();
   }
 }

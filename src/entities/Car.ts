@@ -15,6 +15,7 @@ export class Car {
   readonly collider: RAPIER.Collider;
 
   boost = BOOST.start;
+  boostUsed = 0; // total boost burned this match (for the results screen)
   isBoosting = false;
   onWheels = false;
   gripMultiplier = 1; // stadiums can make this lower for slippery fields
@@ -115,8 +116,11 @@ export class Car {
     // (No refilling while the button is held, or an empty meter would
     // sputter out tiny boosts.)
     this.isBoosting = c.boost && this.boost > 0;
-    if (this.isBoosting) this.boost = Math.max(0, this.boost - BOOST.drainPerSecond * dt);
-    else if (!c.boost) this.boost = Math.min(BOOST.max, this.boost + BOOST.refillPerSecond * dt);
+    if (this.isBoosting) {
+      const used = Math.min(this.boost, BOOST.drainPerSecond * dt);
+      this.boost -= used;
+      this.boostUsed += used;
+    } else if (!c.boost) this.boost = Math.min(BOOST.max, this.boost + BOOST.refillPerSecond * dt);
 
     if (this.onWheels) this.drive(c, dt);
     else this.fly(c, dt);

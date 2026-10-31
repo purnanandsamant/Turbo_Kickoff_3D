@@ -29,7 +29,14 @@ export const BALL = {
   friction: 0.5,
   airDrag: 0.15,     // slows the ball a little while it flies
   maxSpeed: 60,      // speed limit so the ball can't zip through walls
-  dropHeight: 15,    // how high the ball starts at kickoff
+};
+
+// ---- Match rules ----
+export const MATCH = {
+  lengthSeconds: 180,         // 120, 180 or 300 (2, 3 or 5 minutes)
+  goalsToWin: 0,              // 0 = play the clock. Set to 5 for "first to 5 goals" (no clock).
+  countdownSeconds: 3,        // the 3-2-1 before each kickoff
+  goalCelebrationSeconds: 3,  // time between a goal and the next kickoff
 };
 
 // ---- Extra "oomph" when a car hits the ball ----
@@ -92,6 +99,7 @@ export const BOOST_PADS = {
 // ---- Where everything starts at kickoff ----
 export const KICKOFF = {
   carDistance: 30, // how far from the center each car starts
+  ballHeight: 6,   // the ball drops in from this height during the countdown
 };
 
 // ---- Physics ----
