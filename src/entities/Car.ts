@@ -185,7 +185,9 @@ export class Car {
     let side = this.vel.dot(this.right);
     const upward = this.vel.dot(this.up);
 
-    const topSpeed = DRIVING.maxSpeed * s.speed;
+    // A gamepad trigger (or the bot) can press the gas part of the way:
+    // half throttle means half top speed.
+    const topSpeed = DRIVING.maxSpeed * s.speed * (c.throttle > 0 ? c.throttle : 1);
     const accel = DRIVING.acceleration / s.weight;
 
     // Gas, brake and reverse.

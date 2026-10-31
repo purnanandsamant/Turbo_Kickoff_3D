@@ -2,7 +2,7 @@
 //  KEYBOARD CONTROLS
 //  Each action can have more than one key. Key names come from
 //  https://developer.mozilla.org/en-US/docs/Web/API/UI_Events/Keyboard_event_code_values
-//  (Milestone 7 lets you change these from the Settings screen.)
+//  These are the normal keys. Players can change them on the Settings screen.
 // =============================================================
 
 export interface KeyLayout {

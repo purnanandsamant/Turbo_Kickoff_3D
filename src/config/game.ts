@@ -147,6 +147,33 @@ export const AUDIO = {
   crowd: 0.6,
 };
 
+// ---- Computer player (bot) ----
+export interface BotSettings {
+  maxThrottle: number;   // how hard it presses the gas (1 = full speed)
+  reaction: number;      // seconds between decisions (bigger = slower to react)
+  aimError: number;      // how far from the middle of the goal it may aim (the goal is 18 wide, so over 9 can miss)
+  boostDistance: number; // boosts when its target is further than this (0 = never boosts)
+  jumps: boolean;        // jumps at bouncing balls
+  anticipation: number;  // how far ahead (in seconds) it guesses where the ball will be
+  hesitate: number;      // chance each second of stopping to "think" for a moment (0 = never)
+}
+
+export const BOT: Record<'easy' | 'medium' | 'hard', BotSettings> = {
+  easy:   { maxThrottle: 0.42, reaction: 0.8,  aimError: 16, boostDistance: 0,  jumps: false, anticipation: 0,    hesitate: 0.5 },
+  medium: { maxThrottle: 0.85, reaction: 0.2,  aimError: 6,  boostDistance: 40, jumps: false, anticipation: 0.25, hesitate: 0.05 },
+  hard:   { maxThrottle: 0.95, reaction: 0.08, aimError: 2,  boostDistance: 25, jumps: true,  anticipation: 0.4,  hesitate: 0 },
+};
+
+// ---- Graphics quality (picked in Settings) ----
+export const QUALITY = {
+  low:    { shadows: false, effects: false, crowd: 0.35, maxPixelRatio: 1 },
+  medium: { shadows: true,  effects: true,  crowd: 1,    maxPixelRatio: 1.5 },
+  high:   { shadows: true,  effects: true,  crowd: 1,    maxPixelRatio: 2 },
+};
+// If the game runs slower than this many frames per second for this many
+// seconds during a match, it switches to Low quality by itself.
+export const AUTO_QUALITY = { minFps: 40, seconds: 5 };
+
 // ---- Physics ----
 export const PHYSICS = {
   gravity: -30,          // stronger than real life so things feel snappy
@@ -155,7 +182,7 @@ export const PHYSICS = {
 };
 
 // ---- Colors of the arena while it is still plain gray ----
-// (Milestone 6 replaces these with the stadium themes in stadiums.ts)
+// (Each stadium in stadiums.ts repaints these when the match starts.)
 export const ARENA_LOOK = {
   fieldColor: '#7a7f87',
   lineColor: '#e8e8e8',

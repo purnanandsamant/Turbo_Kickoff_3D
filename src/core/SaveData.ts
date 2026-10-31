@@ -1,6 +1,7 @@
 import { BOOST_TRAILS, CARS, DEFAULT_LOADOUTS, GOAL_EXPLOSIONS, PAINT_COLORS } from '../config/cars';
 import { MATCH_LENGTHS } from '../config/game';
 import { STADIUMS } from '../config/stadiums';
+import type { PlayMode } from '../ui/screens/ModeSelect';
 
 // Remembers each player's choices between visits, using the browser's
 // localStorage. Only game choices are stored - no personal data.
@@ -16,6 +17,7 @@ export interface SaveState {
   loadouts: Loadout[];
   matchLength: string;
   stadium: string;
+  mode: PlayMode;
 }
 
 const KEY = 'turbo-kickoff-3d/save';
@@ -25,6 +27,7 @@ export function loadSave(): SaveState {
     loadouts: DEFAULT_LOADOUTS.map((l) => ({ ...l })),
     matchLength: '3min',
     stadium: 'sunny',
+    mode: 'two',
   };
   try {
     const raw = localStorage.getItem(KEY);
@@ -46,6 +49,7 @@ export function loadSave(): SaveState {
       loadouts,
       matchLength: pick(data.matchLength, MATCH_LENGTHS, fallback.matchLength),
       stadium: pick(data.stadium, STADIUMS, fallback.stadium),
+      mode: (['two', 'easy', 'medium', 'hard'] as PlayMode[]).includes(data.mode as PlayMode) ? data.mode! : fallback.mode,
     };
   } catch {
     return fallback; // storage blocked or data broken: just use the defaults

@@ -38,6 +38,7 @@ export class GarageScreen {
   private sides: Side[] = [];
   private loadouts: Loadout[] = [];
   private time = 0;
+  private botName: string | null = null; // e.g. "Bot (Hard)" when playing against the bot
 
   constructor(private onDone: (loadouts: Loadout[]) => void, private onBack: () => void) {
     this.root.className = 'garage';
@@ -95,11 +96,14 @@ export class GarageScreen {
 
   // ---------- Opening and closing ----------
 
-  open(loadouts: Loadout[]): void {
+  // botName = null for two players; otherwise Player 2's side belongs to the bot.
+  open(loadouts: Loadout[], botName: string | null = null): void {
     this.loadouts = loadouts.map((l) => ({ ...l }));
+    this.botName = botName;
+    if (botName) this.loadouts[1] = this.randomLoadout(this.loadouts[0].paint);
     this.sides.forEach((side, i) => {
       side.row = 0;
-      side.ready = false;
+      side.ready = !!botName && i === 1; // the bot is always ready
       this.rebuildCar(i);
       this.renderPanel(i);
     });
@@ -119,6 +123,7 @@ export class GarageScreen {
       return;
     }
     this.sides.forEach((side, i) => {
+      if (this.botName && i === 1) return; // the bot picks for itself
       const a = input.playerMenuActions(i);
       if (a.has('confirm')) {
         side.ready = !side.ready;
@@ -162,6 +167,13 @@ export class GarageScreen {
     side.holder.add(side.model.group);
   }
 
+  // The bot picks a random car, paint (not yours), trail and explosion.
+  private randomLoadout(avoidPaint: string): Loadout {
+    const any = <T extends { id: string }>(list: T[]) => list[Math.floor(Math.random() * list.length)].id;
+    const paints = PAINT_COLORS.filter((p) => p.id !== avoidPaint);
+    return { car: any(CARS), paint: any(paints), trail: any(BOOST_TRAILS), explosion: any(GOAL_EXPLOSIONS) };
+  }
+
   // ---------- The HTML panel for one player ----------
 
   private renderPanel(player: number): void {
@@ -178,9 +190,12 @@ export class GarageScreen {
     const bar = (label: string, v: number) =>
       `<div class="stat"><span>${label}</span><div class="bar"><div style="width:${15 + ((v - 0.85) / 0.3) * 70}%;background:${color}"></div></div></div>`;
 
+    const isBot = !!this.botName && player === 1;
+    const hint = side.ready ? (isBot ? 'The bot is ready!' : 'Waiting for the other player…')
+      : this.botName ? 'W/S or ↑/↓ choose · A/D or ←/→ change · Space or Enter = Ready' : HINTS[player];
     side.root.style.setProperty('--player-color', color);
     side.root.innerHTML = `
-      <h2>Player ${player + 1}</h2>
+      <h2>${isBot ? this.botName : this.botName ? 'You' : `Player ${player + 1}`}</h2>
       <div class="garage-info">
         <div class="car-title">${car.name} <span class="car-desc">${car.description}</span></div>
         <div class="stats-bars">${bar('Speed', car.speed)}${bar('Turning', car.turning)}${bar('Weight', car.weight)}</div>
@@ -194,10 +209,11 @@ export class GarageScreen {
             </div>`).join('')}
         </div>
         <button class="big-button ready-button ${side.ready ? 'is-ready' : ''}">${side.ready ? 'READY ✓' : 'Ready!'}</button>
-        <p class="hint">${side.ready ? 'Waiting for the other player…' : HINTS[player]}</p>
+        <p class="hint">${hint}</p>
       </div>`;
 
     // Mouse support: arrows change the row, the big button toggles ready.
+    if (isBot) return; // no mouse controls on the bot's side
     side.root.querySelectorAll<HTMLButtonElement>('.arrow').forEach((b) => {
       b.addEventListener('click', () => {
         if (side.ready) return;

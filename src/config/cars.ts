@@ -145,7 +145,7 @@ export const BOOST_TRAILS: TrailStyle[] = [
     size: 0.45, endSize: 0.9, life: 1.0, rate: 40, spread: 0.4, speed: 3, rise: 3, jitter: 0.5, glow: false },
 ];
 
-// ---- Goal explosions (the effects themselves arrive in Milestone 6) ----
+// ---- Goal explosions (the effects are in src/fx/Effects.ts) ----
 export const GOAL_EXPLOSIONS = [
   { id: 'confetti', name: 'Confetti' },
   { id: 'fireworks', name: 'Fireworks' },

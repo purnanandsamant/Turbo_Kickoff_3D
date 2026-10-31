@@ -9,6 +9,7 @@ const X_AXIS = new THREE.Vector3(1, 0, 0);
 export class CameraRig {
   readonly camera = new THREE.PerspectiveCamera(CAMERA.fov, 1, 0.1, 500);
   ballCam = false;
+  shakeEnabled = CAMERA.shake; // can be turned off in Settings
 
   private yaw = 0;      // which way the camera faces, around the vertical axis
   private camY = 0;     // smoothed camera height (so jumps don't jerk the view)
@@ -31,7 +32,7 @@ export class CameraRig {
 
   // Bigger amount = more shaking. Shakes add up but never go past 1.
   addShake(amount: number): void {
-    if (CAMERA.shake) this.trauma = Math.min(1, this.trauma + amount);
+    if (this.shakeEnabled) this.trauma = Math.min(1, this.trauma + amount);
   }
 
   update(dt: number, carPos: THREE.Vector3, carRot: THREE.Quaternion, ballPos: THREE.Vector3, boosting: boolean): void {

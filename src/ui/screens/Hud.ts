@@ -106,6 +106,20 @@ export class Hud {
     if (flashScreen) restartAnimation(this.flashEl, 'on');
   }
 
+  // A short message that fades away by itself.
+  toast(text: string): void {
+    const el = document.createElement('div');
+    el.className = 'toast';
+    el.textContent = text;
+    document.body.appendChild(el);
+    setTimeout(() => el.remove(), 4000);
+  }
+
+  // One player against the bot: only one view, one boost gauge.
+  setSinglePlayer(on: boolean): void {
+    this.root.classList.toggle('single', on);
+  }
+
   setReplay(on: boolean): void {
     this.root.classList.toggle('replay', on);
   }

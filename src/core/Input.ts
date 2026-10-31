@@ -13,18 +13,53 @@ export interface PlayerControls {
 // Menu moves, so every menu works without a mouse.
 export type MenuAction = 'up' | 'down' | 'left' | 'right' | 'confirm' | 'back';
 
-// Keeps track of which keys are held down and which were just pressed.
-// Milestone 7 adds gamepads.
+// Standard gamepad button numbers (Xbox names / PlayStation names).
+const PAD = {
+  A: 0,      // Cross
+  B: 1,      // Circle
+  X: 2,      // Square
+  Y: 3,      // Triangle
+  LT: 6,     // left trigger
+  RT: 7,     // right trigger
+  START: 9,
+  UP: 12, DOWN: 13, LEFT: 14, RIGHT: 15,
+};
+const DEADZONE = 0.2; // ignore tiny stick wobbles
+
+interface PadState {
+  buttons: number[];   // how far each button is pressed (0..1)
+  stickX: number;
+  stickY: number;
+  pressed: Set<number>; // buttons that went down this step
+  stickPressed: Set<MenuAction>; // stick pushed into a direction this step
+}
+
+// Keeps track of the keyboard and gamepads.
 export class Input {
   private held = new Set<string>();
   private pressed = new Set<string>();
-  readonly layouts: KeyLayout[] = [PLAYER1_KEYS, PLAYER2_KEYS];
-  private gameKeys: Set<string>;
+  layouts: KeyLayout[] = [PLAYER1_KEYS, PLAYER2_KEYS];
+  // One player vs the bot: both keyboard layouts (and any gamepad) drive Player 1.
+  singlePlayer = false;
+  private gameKeys = new Set<string>();
+  private capture: ((code: string) => void) | null = null;
+
+  // Which gamepad belongs to which player (null = keyboard only).
+  private padSlots: (number | null)[] = [null, null];
+  private pads = new Map<number, PadState>();
 
   constructor() {
-    this.gameKeys = new Set(this.layouts.flatMap((l) => Object.values(l).flat()));
+    this.setLayouts(this.layouts);
 
     window.addEventListener('keydown', (e) => {
+      // Waiting for a key on the Settings screen? Give it this key instead.
+      if (this.capture) {
+        e.preventDefault();
+        const done = this.capture;
+        this.capture = null;
+        done(e.code);
+        return;
+      }
       // Stop game keys from scrolling the page or triggering browser shortcuts.
       if (this.gameKeys.has(e.code)) e.preventDefault();
       if (!e.repeat) this.pressed.add(e.code);
@@ -33,9 +68,37 @@ export class Input {
     window.addEventListener('keyup', (e) => this.held.delete(e.code));
     // If the window loses focus, forget every key so nothing gets "stuck".
     window.addEventListener('blur', () => this.held.clear());
+
+    // A new gamepad takes over the next free player slot.
+    window.addEventListener('gamepadconnected', (e) => {
+      const free = this.padSlots.indexOf(null);
+      if (free >= 0 && !this.padSlots.includes(e.gamepad.index)) this.padSlots[free] = e.gamepad.index;
+    });
+    window.addEventListener('gamepaddisconnected', (e) => {
+      this.padSlots = this.padSlots.map((s) => (s === e.gamepad.index ? null : s));
+      this.pads.delete(e.gamepad.index);
+    });
   }
 
-  // Every key held right now (used by the temporary key-check readout).
+  setLayouts(layouts: KeyLayout[]): void {
+    this.layouts = layouts;
+    this.gameKeys = new Set(layouts.flatMap((l) => Object.values(l).flat()));
+    this.gameKeys.add('Enter').add('Escape').add('Space');
+  }
+
+  // The next key pressed goes to `callback` instead of the game (for remapping).
+  captureNextKey(callback: (code: string) => void): void {
+    this.capture = callback;
+  }
+
+  // Which players have a gamepad (shown on the Settings screen).
+  padFor(player: number): number | null {
+    return this.padSlots[player];
+  }
+
+  // ---------- Keyboard ----------
+
+  // Every key held right now.
   heldKeys(): string[] {
     return [...this.held];
   }
@@ -44,41 +107,109 @@ export class Input {
     return this.held.has(code);
   }
 
-  // True only on the first frame after the key goes down.
+  // True only on the first step after the key goes down.
   wasPressed(code: string): boolean {
     return this.pressed.has(code);
   }
 
-  // Read one player's keys and turn them into car controls.
-  getControls(player: number): PlayerControls {
-    const keys = this.layouts[player];
-    const any = (codes: string[]) => codes.some((c) => this.held.has(c));
-    const anyPressed = (codes: string[]) => codes.some((c) => this.pressed.has(c));
-    return {
-      throttle: (any(keys.forward) ? 1 : 0) - (any(keys.reverse) ? 1 : 0),
-      steer: (any(keys.right) ? 1 : 0) - (any(keys.left) ? 1 : 0),
-      jump: anyPressed(keys.jump),
-      boost: any(keys.boost),
-      handbrake: any(keys.handbrake),
-      ballCam: anyPressed(keys.ballCam),
-    };
+  // ---------- Gamepads ----------
+
+  // Read every gamepad. Call once at the start of each physics step.
+  pollGamepads(): void {
+    const list = navigator.getGamepads ? navigator.getGamepads() : [];
+    for (const gp of list) {
+      if (!gp) continue;
+      // Some browsers only report a pad after a button press: claim a slot then.
+      if (!this.padSlots.includes(gp.index)) {
+        const free = this.padSlots.indexOf(null);
+        if (free < 0) continue;
+        this.padSlots[free] = gp.index;
+      }
+      const prev = this.pads.get(gp.index);
+      const buttons = gp.buttons.map((b) => (typeof b === 'object' ? b.value || (b.pressed ? 1 : 0) : Number(b)));
+      const pressed = new Set<number>();
+      buttons.forEach((v, i) => {
+        if (v > 0.5 && !(prev && prev.buttons[i] > 0.5)) pressed.add(i);
+      });
+      const stickX = Math.abs(gp.axes[0] ?? 0) > DEADZONE ? gp.axes[0] : 0;
+      const stickY = Math.abs(gp.axes[1] ?? 0) > DEADZONE ? gp.axes[1] : 0;
+      // Pushing the stick firmly counts as a menu move (once per push).
+      const stickPressed = new Set<MenuAction>();
+      const was = (v: number | undefined, sign: number) => (v ?? 0) * sign > 0.6;
+      if (stickY < -0.6 && !was(prev?.stickY, -1)) stickPressed.add('up');
+      if (stickY > 0.6 && !was(prev?.stickY, 1)) stickPressed.add('down');
+      if (stickX < -0.6 && !was(prev?.stickX, -1)) stickPressed.add('left');
+      if (stickX > 0.6 && !was(prev?.stickX, 1)) stickPressed.add('right');
+      this.pads.set(gp.index, { buttons, stickX, stickY, pressed, stickPressed });
+    }
   }
 
-  // Menu moves from one player's keys: drive keys move, Jump confirms.
+  // The gamepads that drive a player (in one-player mode, any gamepad).
+  private padsFor(player: number): PadState[] {
+    if (this.singlePlayer) return player === 0 ? [...this.pads.values()] : [];
+    const slot = this.padSlots[player];
+    const pad = slot === null ? undefined : this.pads.get(slot);
+    return pad ? [pad] : [];
+  }
+
+  // ---------- Combined controls ----------
+
+  // The keyboard layouts that drive a player.
+  private layoutsFor(player: number): KeyLayout[] {
+    if (this.singlePlayer) return player === 0 ? this.layouts : [];
+    return [this.layouts[player]];
+  }
+
+  // Read one player's keys and gamepad and turn them into car controls.
+  getControls(player: number): PlayerControls {
+    const held = (pick: (l: KeyLayout) => string[]) => this.layoutsFor(player).some((l) => pick(l).some((c) => this.held.has(c)));
+    const hit = (pick: (l: KeyLayout) => string[]) => this.layoutsFor(player).some((l) => pick(l).some((c) => this.pressed.has(c)));
+    let throttle = (held((l) => l.forward) ? 1 : 0) - (held((l) => l.reverse) ? 1 : 0);
+    let steer = (held((l) => l.right) ? 1 : 0) - (held((l) => l.left) ? 1 : 0);
+    let jump = hit((l) => l.jump);
+    let boost = held((l) => l.boost);
+    let handbrake = held((l) => l.handbrake);
+    let ballCam = hit((l) => l.ballCam);
+
+    for (const pad of this.padsFor(player)) {
+      // Triggers can be pressed part of the way for gentle driving.
+      const padThrottle = pad.buttons[PAD.RT] - pad.buttons[PAD.LT];
+      if (throttle === 0 && Math.abs(padThrottle) > 0.05) throttle = padThrottle;
+      if (steer === 0 && pad.stickX !== 0) steer = pad.stickX;
+      jump ||= pad.pressed.has(PAD.A);
+      boost ||= pad.buttons[PAD.B] > 0.5;
+      handbrake ||= pad.buttons[PAD.X] > 0.5;
+      ballCam ||= pad.pressed.has(PAD.Y);
+    }
+    return { throttle, steer, jump, boost, handbrake, ballCam };
+  }
+
+  // ---------- Menus ----------
+
+  // Menu moves from one player's keys and gamepad: drive keys or the
+  // d-pad/stick move, Jump (A) confirms, B or Esc goes back.
   playerMenuActions(player: number): Set<MenuAction> {
-    const keys = this.layouts[player];
-    const anyPressed = (codes: string[]) => codes.some((c) => this.pressed.has(c));
     const actions = new Set<MenuAction>();
-    if (anyPressed(keys.forward)) actions.add('up');
-    if (anyPressed(keys.reverse)) actions.add('down');
-    if (anyPressed(keys.left)) actions.add('left');
-    if (anyPressed(keys.right)) actions.add('right');
-    if (anyPressed(keys.jump)) actions.add('confirm');
-    if (anyPressed(keys.pause)) actions.add('back');
+    const hit = (pick: (l: KeyLayout) => string[]) => this.layoutsFor(player).some((l) => pick(l).some((c) => this.pressed.has(c)));
+    if (hit((l) => l.forward)) actions.add('up');
+    if (hit((l) => l.reverse)) actions.add('down');
+    if (hit((l) => l.left)) actions.add('left');
+    if (hit((l) => l.right)) actions.add('right');
+    if (hit((l) => l.jump)) actions.add('confirm');
+    if (hit((l) => l.pause)) actions.add('back');
+    for (const pad of this.padsFor(player)) {
+      if (pad.pressed.has(PAD.UP)) actions.add('up');
+      if (pad.pressed.has(PAD.DOWN)) actions.add('down');
+      if (pad.pressed.has(PAD.LEFT)) actions.add('left');
+      if (pad.pressed.has(PAD.RIGHT)) actions.add('right');
+      pad.stickPressed.forEach((a) => actions.add(a));
+      if (pad.pressed.has(PAD.A)) actions.add('confirm');
+      if (pad.pressed.has(PAD.B) || pad.pressed.has(PAD.START)) actions.add('back');
+    }
     return actions;
   }
 
-  // Menu moves from anyone (both players' keys, plus Enter and Esc).
+  // Menu moves from anyone (both players, plus Enter and Esc).
   menuActions(): Set<MenuAction> {
     const actions = new Set([...this.playerMenuActions(0), ...this.playerMenuActions(1)]);
     if (this.pressed.has('Enter')) actions.add('confirm');
@@ -86,8 +217,24 @@ export class Input {
     return actions;
   }
 
+  // Esc or a gamepad's Start button.
+  pausePressed(): boolean {
+    if (this.pressed.has('Escape')) return true;
+    return [...this.pads.values()].some((p) => p.pressed.has(PAD.START));
+  }
+
+  // Enter, Space or a gamepad's A button (used to skip the fly-over and replays).
+  skipPressed(): boolean {
+    if (this.pressed.has('Enter') || this.pressed.has('Space')) return true;
+    return [...this.pads.values()].some((p) => p.pressed.has(PAD.A));
+  }
+
   // Call after every physics step, so "just pressed" keys are seen only once.
   endStep(): void {
     this.pressed.clear();
+    for (const p of this.pads.values()) {
+      p.pressed.clear();
+      p.stickPressed.clear();
+    }
   }
 }

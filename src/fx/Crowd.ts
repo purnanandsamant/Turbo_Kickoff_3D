@@ -71,6 +71,11 @@ export class Crowd {
     this.mesh.instanceColor!.needsUpdate = true;
   }
 
+  // How many fans there are in total.
+  get total(): number {
+    return this.seats.length;
+  }
+
   // Show only some fans (fewer on low graphics quality).
   setCount(n: number): void {
     this.mesh.count = Math.min(n, this.seats.length);

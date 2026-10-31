@@ -24,7 +24,7 @@ export class ResultsScreen {
   }
 
   show(score: number[], stats: PlayerStats[], winner: number | null, names: string[], colors: string[]): void {
-    const title = winner === null ? "It's a tie!" : `${names[winner]} wins!`;
+    const title = winner === null ? "It's a tie!" : names[winner] === 'You' ? 'You win!' : `${names[winner]} wins!`;
     const titleColor = winner === null ? '#ffffff' : colors[winner];
     const row = (label: string, get: (s: PlayerStats) => number) =>
       `<tr><td>${get(stats[0])}</td><th>${label}</th><td>${get(stats[1])}</td></tr>`;

@@ -30,12 +30,14 @@ export class Bot {
   private stuckTime = 0;
   private reverseTime = 0;
   private jumpCooldown = 0;
+  private hesitateTime = 0;
 
   constructor(readonly team: number, level: BotLevel) {
     this.s = BOT[level];
   }
 
-  think(dt: number, car: CarView, ball: BallView): PlayerControls {
+  // opponent = the other car (used to aim around it when it guards the goal).
+  think(dt: number, car: CarView, ball: BallView, opponent?: CarView): PlayerControls {
     const s = this.s;
     const p = car.body.translation();
     const pos = new THREE.Vector3(p.x, 0, p.z);
@@ -50,6 +52,13 @@ export class Bot {
     ballAt.x = THREE.MathUtils.clamp(ballAt.x, -L + 3, L - 3);
     ballAt.z = THREE.MathUtils.clamp(ballAt.z, -W + 3, W - 3);
 
+    // Easy bots sometimes stop for a moment, like someone still learning.
+    if (this.hesitateTime > 0) {
+      this.hesitateTime -= dt;
+      return { throttle: 0, steer: 0, jump: false, boost: false, handbrake: false, ballCam: false };
+    }
+    if (Math.random() < s.hesitate * dt) this.hesitateTime = 0.8 + Math.random() * 0.6;
+
     // ---- Decide where to go (only every so often: slower bots react late) ----
     this.thinkTimer -= dt;
     this.errorTimer -= dt;
@@ -59,7 +68,8 @@ export class Bot {
     }
     if (this.thinkTimer <= 0) {
       this.thinkTimer = s.reaction;
-      this.chooseTarget(pos, ballAt);
+      const o = opponent?.body.translation();
+      this.chooseTarget(pos, ballAt, o ? new THREE.Vector3(o.x, 0, o.z) : null);
     }
 
     // ---- Steer toward the target ----
@@ -107,9 +117,16 @@ export class Bot {
     };
   }
 
-  private chooseTarget(pos: THREE.Vector3, ballAt: THREE.Vector3): void {
+  private chooseTarget(pos: THREE.Vector3, ballAt: THREE.Vector3, opponent: THREE.Vector3 | null): void {
     const side = attackSide(this.team);
-    const goal = new THREE.Vector3(side * L, 0, 0);
+    // Where in the goal to aim. A big aim error means aiming past the posts,
+    // which is how easier bots miss on purpose.
+    let aimZ = this.aimError;
+    // Someone guarding the goal? Aim for the side they're not covering.
+    if (opponent && Math.abs(opponent.x - side * L) < 15 && Math.abs(opponent.z) < 12) {
+      aimZ += -Math.sign(opponent.z || 1) * 6;
+    }
+    const goal = new THREE.Vector3(side * L, 0, aimZ);
     const ownGoal = new THREE.Vector3(-side * L, 0, 0);
     // The direction a shot should travel: from the ball into the goal.
     const shot = goal.clone().sub(ballAt).normalize();
@@ -130,7 +147,6 @@ export class Bot {
       // Ball close to our goal? Get back and defend first.
       if (ballAt.distanceTo(ownGoal) < 30) target.set(-side * (L - 4), 0, THREE.MathUtils.clamp(ballAt.z, -7, 7));
     }
-    target.z += this.aimError;
     target.x = THREE.MathUtils.clamp(target.x, -L + 2, L - 2);
     target.z = THREE.MathUtils.clamp(target.z, -W + 2, W - 2);
     this.target.copy(target);
