@@ -1,14 +1,20 @@
 import * as THREE from 'three';
 import { OrbitControls } from 'three/addons/controls/OrbitControls.js';
-import { ARENA_LOOK, BALL, FIELD } from '../config/game';
+import { ARENA_LOOK, BALL, BALL_HITS, FIELD, KICKOFF, PHYSICS } from '../config/game';
+import { CARS, DEFAULT_PAINT, PAINT_COLORS } from '../config/cars';
 import { Physics } from './Physics';
 import { Input } from './Input';
 import { Arena } from '../entities/Arena';
 import { Ball } from '../entities/Ball';
+import { Car } from '../entities/Car';
+import { BoostPads } from '../entities/BoostPads';
+import { Hud } from '../ui/screens/Hud';
 
 // The different situations the game can be in.
-// Milestone 1 only uses 'playing'; menus and matches arrive in later milestones.
+// For now the game is always 'playing'; menus and matches arrive in later milestones.
 export type GameState = 'title' | 'garage' | 'countdown' | 'playing' | 'goal' | 'paused' | 'results';
+
+const STEP = 1 / PHYSICS.stepsPerSecond;
 
 // The Game owns the 3D scene, the physics world and everything in them.
 export class Game {
@@ -21,6 +27,9 @@ export class Game {
 
   private arena: Arena;
   private ball: Ball;
+  private cars: Car[] = [];
+  private boostPads: BoostPads;
+  private hud: Hud;
 
   constructor(private physics: Physics, private input: Input) {
     // ---- Renderer ----
@@ -48,10 +57,22 @@ export class Game {
     this.arena = new Arena(physics);
     this.scene.add(this.arena.group);
 
+    this.boostPads = new BoostPads();
+    this.scene.add(this.boostPads.group);
+
     this.ball = new Ball(physics);
     this.scene.add(this.ball.mesh);
-    this.dropBall();
 
+    // Two cars for now (Milestone 5 lets players pick their own in the garage).
+    const colors = [paintHex(DEFAULT_PAINT.player1), paintHex(DEFAULT_PAINT.player2)];
+    for (const color of colors) {
+      const car = new Car(physics, CARS.find((c) => c.id === 'taxi')!, color);
+      this.cars.push(car);
+      this.scene.add(car.mesh);
+    }
+    this.hud = new Hud(colors);
+
+    this.kickoff();
     window.addEventListener('resize', () => this.onResize());
   }
 
@@ -74,29 +95,65 @@ export class Game {
     this.scene.add(sun);
   }
 
-  // Drop the ball from above the center with a random sideways push,
-  // so you can watch it bounce off the walls.
-  dropBall(): void {
-    const angle = Math.random() * Math.PI * 2;
-    const push = 25;
-    this.ball.reset(
-      new THREE.Vector3(0, BALL.dropHeight, 0),
-      new THREE.Vector3(Math.cos(angle) * push, 0, Math.sin(angle) * push),
-    );
+  // Put the ball in the middle and each car on its own half, facing the ball.
+  kickoff(): void {
+    this.ball.reset(new THREE.Vector3(0, BALL.dropHeight, 0));
+    this.cars[0].placeAt(-KICKOFF.carDistance, 0, 0);       // blue faces +X
+    this.cars[1].placeAt(KICKOFF.carDistance, 0, Math.PI);  // orange faces -X
+    this.boostPads.reset();
   }
 
   // Runs exactly 60 times per second (see main.ts).
   fixedUpdate(): void {
-    if (this.input.wasPressed('KeyR')) this.dropBall();
+    if (this.input.wasPressed('KeyR')) this.kickoff();
+
+    this.cars.forEach((car, i) => car.update(this.input.getControls(i), STEP));
+    this.boostPads.update(this.cars, STEP);
+
     this.physics.step();
+    this.physics.forEachNewContact((h1, h2) => this.onContact(h1, h2));
+
     this.ball.afterStep();
+    for (const car of this.cars) car.afterStep();
   }
 
-  // Runs once per screen refresh.
-  render(alpha: number): void {
+  // Something just touched something else. If it's a car hitting the ball,
+  // give the ball an extra kick - faster cars (and boosting cars) hit harder.
+  private onContact(h1: number, h2: number): void {
+    const ballHandle = this.ball.collider.handle;
+    if (h1 !== ballHandle && h2 !== ballHandle) return;
+    const other = h1 === ballHandle ? h2 : h1;
+    const car = this.cars.find((c) => c.collider.handle === other);
+    if (!car) return;
+
+    const b = this.ball.body.translation();
+    const c = car.body.translation();
+    const dir = new THREE.Vector3(b.x - c.x, 0, b.z - c.z).normalize();
+    dir.y = BALL_HITS.lift;
+    dir.normalize();
+    const strength = car.speed * BALL_HITS.speedBonus + (car.isBoosting ? BALL_HITS.boostBonus : 0);
+    this.ball.body.applyImpulse(dir.multiplyScalar(strength * BALL.mass), true);
+  }
+
+  // Runs once per screen refresh. dt = seconds since the last frame.
+  render(alpha: number, dt: number): void {
     this.ball.render(alpha);
+    for (const car of this.cars) car.render(alpha, dt);
+    this.boostPads.render(dt);
+    this.cars.forEach((car, i) => this.hud.setBoost(i, car.boost));
+    this.showHeldKeys();
+
     this.controls.update();
     this.renderer.render(this.scene, this.camera);
+  }
+
+  // Temporary: list the keys held right now, so we can check whether the
+  // keyboard can handle both players pressing lots of keys at once.
+  private showHeldKeys(): void {
+    const el = document.getElementById('keys');
+    if (!el) return;
+    const text = this.input.heldKeys().join(' + ') || 'none';
+    if (el.textContent !== text) el.textContent = text;
   }
 
   private onResize(): void {
@@ -104,4 +161,8 @@ export class Game {
     this.camera.updateProjectionMatrix();
     this.renderer.setSize(window.innerWidth, window.innerHeight);
   }
+}
+
+function paintHex(id: string): string {
+  return PAINT_COLORS.find((p) => p.id === id)!.hex;
 }

@@ -36,7 +36,7 @@ async function main(): Promise<void> {
     if (steps > 0) input.endFrame();
 
     // Draw the scene part-way between the last two physics steps.
-    game.render(accumulator / step);
+    game.render(accumulator / step, dt);
     requestAnimationFrame(frame);
   }
   requestAnimationFrame(frame);

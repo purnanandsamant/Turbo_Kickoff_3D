@@ -7,6 +7,7 @@ import { Physics } from '../core/Physics';
 export class Ball {
   readonly mesh: THREE.Mesh;
   readonly body: RAPIER.RigidBody;
+  readonly collider: RAPIER.Collider;
 
   // Where the ball was at the last two physics steps. Drawing it part-way
   // between them keeps motion smooth even when the screen refreshes at a
@@ -25,13 +26,15 @@ export class Ball {
         // skipping through a wall between two physics steps.
         .setCcdEnabled(true),
     );
-    physics.world.createCollider(
+    this.collider = physics.world.createCollider(
       RAPIER.ColliderDesc.ball(BALL.radius)
         .setMass(BALL.mass)
         .setRestitution(BALL.restitution)
         // Use the ball's bounciness even when it hits something less bouncy.
         .setRestitutionCombineRule(RAPIER.CoefficientCombineRule.Max)
-        .setFriction(BALL.friction),
+        .setFriction(BALL.friction)
+        // Tell us whenever something touches the ball (used for car hits).
+        .setActiveEvents(RAPIER.ActiveEvents.COLLISION_EVENTS),
       this.body,
     );
 

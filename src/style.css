@@ -19,11 +19,33 @@ html, body {
   font-size: 28px;
 }
 
-/* Small help box in the corner (Milestone 1 only) */
+/* ---- Match HUD ---- */
+.boost-gauge {
+  position: fixed;
+  bottom: 24px;
+  width: 110px;
+  height: 110px;
+  border-radius: 50%;
+  /* The colored arc grows with --fill (0% to 100%). */
+  background:
+    radial-gradient(circle, rgba(15, 18, 24, 0.85) 58%, transparent 59%),
+    conic-gradient(var(--player-color) var(--fill, 0%), rgba(255, 255, 255, 0.15) 0);
+  display: grid;
+  place-items: center;
+  font-size: 34px;
+  font-weight: 800;
+  pointer-events: none;
+}
+.boost-gauge.left { left: 24px; }
+.boost-gauge.right { right: 24px; }
+
+/* Small help box at the top (temporary, until the real menus arrive) */
 #help {
   position: fixed;
-  left: 16px;
-  bottom: 16px;
+  left: 50%;
+  top: 16px;
+  transform: translateX(-50%);
+  text-align: center;
   padding: 10px 14px;
   border-radius: 10px;
   background: rgba(0, 0, 0, 0.45);

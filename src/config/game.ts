@@ -32,6 +32,68 @@ export const BALL = {
   dropHeight: 15,    // how high the ball starts at kickoff
 };
 
+// ---- Extra "oomph" when a car hits the ball ----
+export const BALL_HITS = {
+  speedBonus: 0.35, // extra push for every unit of car speed
+  boostBonus: 10,   // extra push if the car is boosting
+  lift: 0.35,       // how much the hit pops the ball upward (0 = flat)
+};
+
+// ---- Car body size (every car uses the same physics box) ----
+export const CAR = {
+  length: 4,
+  width: 2.2,
+  height: 1.2,
+  mass: 4, // multiplied by each car's weight stat in cars.ts
+};
+
+// ---- How cars drive ----
+export const DRIVING = {
+  maxSpeed: 30,         // top speed without boost
+  reverseSpeed: 15,     // top speed going backward
+  acceleration: 40,     // how quickly cars speed up
+  braking: 70,          // how quickly cars stop when you press reverse
+  coastSlowdown: 8,     // how quickly cars slow down when you let go
+  turnRate: 2.8,        // how fast cars turn (radians per second)
+  grip: 12,             // how hard tires stop sideways sliding (bigger = grippier)
+  handbrakeGrip: 1.5,   // grip while holding handbrake (low = drifty)
+  handbrakeTurn: 1.5,   // handbrake makes you turn this much sharper
+  jumpSpeed: 11,        // upward speed of a jump
+  flipSpin: 12,         // how fast the flip spins (radians per second)
+  flipPush: 12,         // how much the flip pushes you in its direction
+  flipWindow: 1.2,      // seconds after jumping when a second press flips
+  airLeveling: 4,       // how strongly cars turn wheels-down in the air
+  uprightDelay: 1.5,    // seconds stuck on roof/side before flipping back
+};
+
+// ---- Boost ----
+export const BOOST = {
+  start: 33,          // boost meter at kickoff (0-100)
+  max: 100,
+  drainPerSecond: 33, // how fast boosting uses the meter
+  refillPerSecond: 4, // slow refill when not boosting
+  acceleration: 40,   // extra push while boosting
+  maxSpeed: 45,       // top speed while boosting
+};
+
+// ---- Boost pads on the field ----
+export const BOOST_PADS = {
+  amount: 25,   // how much boost a pad gives
+  cooldown: 4,  // seconds before a used pad lights up again
+  radius: 2.2,  // how close you have to drive
+  color: '#ffcf33',
+  positions: [  // [x, z] spots on the field
+    [0, -22], [0, 22],
+    [-28, -14], [-28, 14], [28, -14], [28, 14],
+    [-42, 0], [42, 0],
+  ] as [number, number][],
+};
+
+// ---- Where everything starts at kickoff ----
+export const KICKOFF = {
+  carDistance: 30, // how far from the center each car starts
+};
+
 // ---- Physics ----
 export const PHYSICS = {
   gravity: -30,          // stronger than real life so things feel snappy
