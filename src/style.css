@@ -1,0 +1,33 @@
+html, body {
+  margin: 0;
+  height: 100%;
+  overflow: hidden;
+  background: #1b1e24;
+  font-family: system-ui, 'Segoe UI', sans-serif;
+  color: #fff;
+}
+
+#app canvas {
+  display: block;
+}
+
+#loading {
+  position: fixed;
+  inset: 0;
+  display: grid;
+  place-items: center;
+  font-size: 28px;
+}
+
+/* Small help box in the corner (Milestone 1 only) */
+#help {
+  position: fixed;
+  left: 16px;
+  bottom: 16px;
+  padding: 10px 14px;
+  border-radius: 10px;
+  background: rgba(0, 0, 0, 0.45);
+  font-size: 16px;
+  line-height: 1.5;
+  pointer-events: none;
+}
