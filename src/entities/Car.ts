@@ -22,6 +22,7 @@ export class Car {
   isBoosting = false;
   onWheels = false;
   gripMultiplier = 1; // stadiums can make this lower for slippery fields
+  turnSensitivity = 1; // steering sensitivity from Settings (shared by player & bot)
   landedImpact = 0;   // set to the fall speed on the step the car lands; the game resets it
   jumped = false;     // true on the step the car jumps or flips; the game resets it
   drifting = false;   // sliding sideways with the handbrake (for tire smoke)
@@ -233,7 +234,7 @@ export class Car {
     const moving = Math.min(1, Math.abs(forward) / 8);
     const direction = forward >= 0 ? 1 : -1;
     const sharpness = c.handbrake ? DRIVING.handbrakeTurn : 1;
-    const yawRate = -c.steer * DRIVING.turnRate * s.turning * moving * direction * sharpness;
+    const yawRate = -c.steer * DRIVING.turnRate * s.turning * this.turnSensitivity * moving * direction * sharpness;
     this.body.setAngvel(this.up.clone().multiplyScalar(yawRate), true);
   }
 
@@ -252,7 +253,7 @@ export class Car {
       // Gently turn the car wheels-down so it lands nicely, and let the
       // player turn left/right in the air.
       const level = new THREE.Vector3().crossVectors(this.up, WORLD_UP).multiplyScalar(DRIVING.airLeveling);
-      level.addScaledVector(WORLD_UP, -c.steer * 2.5);
+      level.addScaledVector(WORLD_UP, -c.steer * 2.5 * this.turnSensitivity);
       this.body.setAngvel(level, true);
     }
 

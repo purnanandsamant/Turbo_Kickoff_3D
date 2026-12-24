@@ -20,15 +20,26 @@ export class Arena {
   private lineMat = new THREE.MeshBasicMaterial({ color: ARENA_LOOK.lineColor });
   private lineColor = new THREE.Color(ARENA_LOOK.lineColor);
   private lineGlow = 1;
-  // Net and goal-line materials for the left (-X) and right (+X) goals.
-  private goalMats: { net: THREE.MeshStandardMaterial; line: THREE.MeshBasicMaterial }[] = [];
+  // Per-goal materials & sign canvases for the left (-X) and right (+X) goals.
+  private goalVisuals: {
+    post: THREE.MeshStandardMaterial;
+    glow: THREE.MeshBasicMaterial;
+    net: THREE.MeshStandardMaterial;
+    floor: THREE.MeshBasicMaterial;
+    accent: THREE.MeshBasicMaterial;
+    signCanvas: HTMLCanvasElement;
+    signTexture: THREE.CanvasTexture;
+    symbol: 'circle' | 'triangle';
+    lastColor: string;
+    lastLabel: string;
+  }[] = [];
 
   constructor(private physics: Physics) {
     this.buildGround();
     this.buildFieldMarkings();
     this.buildWalls();
-    this.buildGoal(-1, ARENA_LOOK.leftGoalColor);
-    this.buildGoal(1, ARENA_LOOK.rightGoalColor);
+    this.buildGoal(-1, ARENA_LOOK.leftGoalColor, 'circle', 'YOUR GOAL');
+    this.buildGoal(1, ARENA_LOOK.rightGoalColor, 'triangle', 'SCORE HERE');
     this.buildCeiling();
   }
 
@@ -215,7 +226,7 @@ export class Arena {
   // ---------- Goals ----------
 
   // side = -1 for the left goal, +1 for the right goal.
-  private buildGoal(side: number, color: string): void {
+  private buildGoal(side: number, color: string, symbol: 'circle' | 'triangle', label: string): void {
     const x0 = side * this.halfLength;          // goal line
     const x1 = side * (this.halfLength + GOAL.depth); // back of the net
     const g = GOAL.width / 2, h = GOAL.height, t = FIELD.wallThickness;
@@ -233,20 +244,53 @@ export class Arena {
     add(GOAL.depth / 2, h / 2, t / 2, xMid, h / 2, g + t / 2);  // side
     add(GOAL.depth / 2, t / 2, g + t, xMid, h + t / 2, 0);      // roof
 
-    // Visuals: white posts and crossbar.
-    const postMat = new THREE.MeshStandardMaterial({ color: '#ffffff', metalness: 0.2, roughness: 0.4 });
-    const r = 0.35;
-    const post = (px: number, pz: number) => {
-      const m = new THREE.Mesh(new THREE.CylinderGeometry(r, r, h, 12), postMat);
+    // Team-colored materials for this goal.
+    const postMat = new THREE.MeshStandardMaterial({
+      color, emissive: color, emissiveIntensity: 0.45, metalness: 0.25, roughness: 0.35,
+    });
+    const backFrameMat = new THREE.MeshStandardMaterial({ color: '#e6ebf2', metalness: 0.25, roughness: 0.45 });
+    const glowMat = new THREE.MeshBasicMaterial({ color: new THREE.Color(color).multiplyScalar(2.4) });
+    const accentMat = new THREE.MeshBasicMaterial({ color: new THREE.Color(color).multiplyScalar(1.35) });
+    const darkMat = new THREE.MeshStandardMaterial({ color: '#141822', metalness: 0.4, roughness: 0.5 });
+
+    // Thick, bold team-colored front posts and crossbar so the goal mouth pops from across the field.
+    const frontR = 0.52;
+    const backR = 0.32;
+    const post = (px: number, pz: number, r: number, mat: THREE.Material) => {
+      const m = new THREE.Mesh(new THREE.CylinderGeometry(r, r, h, 14), mat);
       m.position.set(px, h / 2, pz);
       m.castShadow = true;
       this.group.add(m);
     };
-    post(x0, -g); post(x0, g); post(x1, -g); post(x1, g);
+    post(x0, -g, frontR, postMat);
+    post(x0, g, frontR, postMat);
+    post(x1, -g, backR, backFrameMat);
+    post(x1, g, backR, backFrameMat);
 
-    const bar = (ax: number, az: number, bx: number, bz: number) => {
+    // Base pedestals and bright corner beacons on the front posts.
+    for (const pz of [-g, g]) {
+      const base = new THREE.Mesh(new THREE.CylinderGeometry(0.85, 1.0, 0.45, 14), darkMat);
+      base.position.set(x0, 0.225, pz);
+      this.group.add(base);
+
+      const collar = new THREE.Mesh(new THREE.CylinderGeometry(0.66, 0.66, 0.35, 14), glowMat);
+      collar.position.set(x0, 0.55, pz);
+      this.group.add(collar);
+
+      // Corner joint sphere + glowing beacon cap at the top of each front post.
+      const cap = new THREE.Mesh(new THREE.SphereGeometry(0.72, 14, 10), glowMat);
+      cap.position.set(x0, h, pz);
+      this.group.add(cap);
+
+      // Vertical neon light strip along the field-facing front edge of each post.
+      const strip = new THREE.Mesh(new THREE.BoxGeometry(0.18, h - 0.8, 0.28), glowMat);
+      strip.position.set(x0 - side * (frontR - 0.02), h / 2, pz);
+      this.group.add(strip);
+    }
+
+    const bar = (ax: number, az: number, bx: number, bz: number, r: number, mat: THREE.Material) => {
       const len = Math.hypot(bx - ax, bz - az);
-      const m = new THREE.Mesh(new THREE.CylinderGeometry(r, r, len, 12), postMat);
+      const m = new THREE.Mesh(new THREE.CylinderGeometry(r, r, len, 14), mat);
       m.position.set((ax + bx) / 2, h, (az + bz) / 2);
       // Lay the cylinder flat, pointing from a to b.
       m.rotation.z = Math.PI / 2;
@@ -254,45 +298,137 @@ export class Arena {
       m.castShadow = true;
       this.group.add(m);
     };
-    bar(x0, -g, x0, g); // crossbar
-    bar(x1, -g, x1, g);
-    bar(x0, -g, x1, -g);
-    bar(x0, g, x1, g);
+    bar(x0, -g, x0, g, frontR, postMat); // bold front crossbar
+    bar(x1, -g, x1, g, backR, backFrameMat);
+    bar(x0, -g, x1, -g, backR, backFrameMat);
+    bar(x0, g, x1, g, backR, backFrameMat);
 
-    // A see-through net in the team color.
+    // Glowing neon trim bar along the front face of the crossbar.
+    const crossTrim = new THREE.Mesh(new THREE.BoxGeometry(0.2, 0.26, GOAL.width - 0.6), glowMat);
+    crossTrim.position.set(x0 - side * (frontR - 0.02), h, 0);
+    this.group.add(crossTrim);
+
+    // Crisp diamond-mesh net texture tinted with the team color so the goal pocket reads clearly.
+    const netTex = makeNetTexture();
     const netMat = new THREE.MeshStandardMaterial({
-      color, transparent: true, opacity: 0.25, side: THREE.DoubleSide, depthWrite: false,
+      color, emissive: color, emissiveIntensity: 0.35,
+      map: netTex, transparent: true, opacity: 0.72, side: THREE.DoubleSide, depthWrite: false,
     });
-    const back = new THREE.Mesh(new THREE.PlaneGeometry(GOAL.width, h), netMat);
-    back.position.set(x1, h / 2, 0);
-    back.rotation.y = Math.PI / 2;
-    this.group.add(back);
-    for (const z of [-g, g]) {
-      const s = new THREE.Mesh(new THREE.PlaneGeometry(GOAL.depth, h), netMat);
-      s.position.set(xMid, h / 2, z);
-      this.group.add(s);
-    }
-    const roof = new THREE.Mesh(new THREE.PlaneGeometry(GOAL.depth, GOAL.width), netMat);
-    roof.position.set(xMid, h, 0);
-    roof.rotation.x = -Math.PI / 2;
-    this.group.add(roof);
 
-    // The glowing goal line.
-    const lineMat = new THREE.MeshBasicMaterial({ color });
-    const glow = new THREE.Mesh(new THREE.PlaneGeometry(0.6, GOAL.width), lineMat);
-    glow.rotation.x = -Math.PI / 2;
-    glow.position.set(x0, 0.02, 0);
-    this.group.add(glow);
-    this.goalMats.push({ net: netMat, line: lineMat });
+    const addNetPlane = (w: number, hh: number, x: number, y: number, z: number, rx: number, ry: number) => {
+      const geo = new THREE.PlaneGeometry(w, hh);
+      const uv = geo.attributes.uv;
+      for (let i = 0; i < uv.count; i++) {
+        uv.setXY(i, uv.getX(i) * (w / 2.2), uv.getY(i) * (hh / 2.2));
+      }
+      const m = new THREE.Mesh(geo, netMat);
+      m.position.set(x, y, z);
+      m.rotation.set(rx, ry, 0);
+      this.group.add(m);
+    };
+    addNetPlane(GOAL.width, h, x1, h / 2, 0, 0, Math.PI / 2);
+    addNetPlane(GOAL.depth, h, xMid, h / 2, -g, 0, 0);
+    addNetPlane(GOAL.depth, h, xMid, h / 2, g, 0, 0);
+    addNetPlane(GOAL.depth, GOAL.width, xMid, h, 0, -Math.PI / 2, 0);
+
+    // Tinted floor inside the goal box so the pocket stands out from the grass/snow/grid.
+    const floorMat = new THREE.MeshBasicMaterial({ color, transparent: true, opacity: 0.35 });
+    const goalFloor = new THREE.Mesh(new THREE.PlaneGeometry(GOAL.depth, GOAL.width), floorMat);
+    goalFloor.rotation.x = -Math.PI / 2;
+    goalFloor.position.set(xMid, 0.015, 0);
+    this.group.add(goalFloor);
+
+    // Wide glowing goal line across the mouth.
+    const goalLine = new THREE.Mesh(new THREE.PlaneGeometry(1.1, GOAL.width), glowMat);
+    goalLine.rotation.x = -Math.PI / 2;
+    goalLine.position.set(x0, 0.025, 0);
+    this.group.add(goalLine);
+
+    // Team-colored accent strip on the end-wall bottom bands next to the goal posts
+    // so you immediately recognize which end of the arena you're facing.
+    const wallSpan = this.halfWidth - FIELD.cornerRadius - g;
+    if (wallSpan > 1) {
+      for (const zSign of [-1, 1]) {
+        const zCenter = zSign * (g + wallSpan / 2);
+        const wallAccent = new THREE.Mesh(new THREE.BoxGeometry(0.16, 0.55, wallSpan - 0.6), accentMat);
+        wallAccent.position.set(x0 + side * 0.02, 1.55, zCenter);
+        this.group.add(wallAccent);
+      }
+    }
+
+    // Subtle team-colored floor chevrons in front of the goal box pointing into the goal mouth.
+    const chevronGeo = makeChevronGeometry(4.2, 2.2, 0.75);
+    for (const dist of [5.5, 9.5]) {
+      const ch = new THREE.Mesh(chevronGeo, floorMat);
+      ch.rotation.x = -Math.PI / 2;
+      // Chevron points along +X by default; flip to -X for the left goal.
+      if (side < 0) ch.rotation.z = Math.PI;
+      ch.position.set(x0 - side * dist, 0.02, 0);
+      this.group.add(ch);
+    }
+
+    // Overhead goal signboard above the crossbar (sits behind the x = ±L physics wall).
+    const signW = 13.5, signH = 2.6, signY = h + 2.1;
+    const signX = x0 + side * 0.48;
+    const signBox = new THREE.Mesh(new THREE.BoxGeometry(0.45, signH + 0.3, signW + 0.3), darkMat);
+    signBox.position.set(signX, signY, 0);
+    this.group.add(signBox);
+
+    // Two support struts connecting the signboard down to the crossbar.
+    for (const sz of [-4.2, 4.2]) {
+      const strut = new THREE.Mesh(new THREE.CylinderGeometry(0.14, 0.14, 1.0, 8), darkMat);
+      strut.position.set(signX, h + 0.5, sz);
+      this.group.add(strut);
+    }
+
+    const signCanvas = document.createElement('canvas');
+    signCanvas.width = 512;
+    signCanvas.height = 112;
+    drawGoalSign(signCanvas, label, color, symbol);
+    const signTexture = new THREE.CanvasTexture(signCanvas);
+    signTexture.colorSpace = THREE.SRGBColorSpace;
+    const signFaceMat = new THREE.MeshBasicMaterial({ map: signTexture });
+    const signFace = new THREE.Mesh(new THREE.PlaneGeometry(signW, signH), signFaceMat);
+    // Face into the field (-side along X).
+    signFace.position.set(signX - side * 0.24, signY, 0);
+    signFace.rotation.y = side < 0 ? Math.PI / 2 : -Math.PI / 2;
+    this.group.add(signFace);
+
+    this.goalVisuals.push({
+      post: postMat,
+      glow: glowMat,
+      net: netMat,
+      floor: floorMat,
+      accent: accentMat,
+      signCanvas,
+      signTexture,
+      symbol,
+      lastColor: color,
+      lastLabel: label,
+    });
   }
 
-  // Color each goal in the paint of the player who defends it.
-  // left = the goal at -X (Player 1's), right = the goal at +X (Player 2's).
-  setGoalColors(left: string, right: string): void {
-    this.goalMats[0].net.color.set(left);
-    this.goalMats[0].line.color.set(left).multiplyScalar(3); // extra bright so the line glows
-    this.goalMats[1].net.color.set(right);
-    this.goalMats[1].line.color.set(right).multiplyScalar(3);
+  // Color and label each goal so players can immediately tell which end to defend vs score in.
+  // left = the goal at -X (Player 1's), right = the goal at +X (Player 2 / Bot's).
+  setGoalColors(left: string, right: string, labels?: [string, string]): void {
+    const colors = [left, right];
+    this.goalVisuals.forEach((gv, i) => {
+      const color = colors[i];
+      const label = labels ? labels[i] : gv.lastLabel;
+      gv.post.color.set(color);
+      gv.post.emissive.set(color);
+      gv.glow.color.set(color).multiplyScalar(2.4); // bright enough to pop with bloom
+      gv.accent.color.set(color).multiplyScalar(1.35);
+      gv.net.color.set(color);
+      gv.net.emissive.set(color);
+      gv.floor.color.set(color);
+      if (color !== gv.lastColor || label !== gv.lastLabel) {
+        gv.lastColor = color;
+        gv.lastLabel = label;
+        drawGoalSign(gv.signCanvas, label, color, gv.symbol);
+        gv.signTexture.needsUpdate = true;
+      }
+    });
   }
 
   // ---------- Stadium themes ----------
@@ -323,4 +459,96 @@ export class Arena {
     this.lineMat.color.copy(this.lineColor).multiplyScalar(glow);
     if (this.fieldMat.emissiveMap) this.fieldMat.emissiveIntensity = 1 + pulse * 1.5;
   }
+}
+
+// ---------- Helpers for goal visuals ----------
+
+// Repeating diagonal diamond-mesh texture for the goal nets.
+function makeNetTexture(): THREE.CanvasTexture {
+  const size = 128;
+  const c = document.createElement('canvas');
+  c.width = c.height = size;
+  const ctx = c.getContext('2d')!;
+  // Subtle translucent backing so the net stays visible from far away.
+  ctx.fillStyle = 'rgba(255, 255, 255, 0.22)';
+  ctx.fillRect(0, 0, size, size);
+  // Crisp diagonal mesh ropes.
+  ctx.strokeStyle = 'rgba(255, 255, 255, 0.95)';
+  ctx.lineWidth = 5;
+  ctx.beginPath();
+  ctx.moveTo(0, size / 2); ctx.lineTo(size / 2, 0);
+  ctx.moveTo(0, size); ctx.lineTo(size, 0);
+  ctx.moveTo(size / 2, size); ctx.lineTo(size, size / 2);
+  ctx.moveTo(size / 2, 0); ctx.lineTo(size, size / 2);
+  ctx.moveTo(0, 0); ctx.lineTo(size, size);
+  ctx.moveTo(0, size / 2); ctx.lineTo(size / 2, size);
+  ctx.stroke();
+
+  const tex = new THREE.CanvasTexture(c);
+  tex.colorSpace = THREE.SRGBColorSpace;
+  tex.wrapS = tex.wrapT = THREE.RepeatWrapping;
+  tex.anisotropy = 4;
+  return tex;
+}
+
+// Flat chevron arrow pointing along +X (lies flat on the turf once rotated).
+function makeChevronGeometry(width: number, depth: number, thickness: number): THREE.ShapeGeometry {
+  const hw = width / 2;
+  const s = new THREE.Shape();
+  s.moveTo(-depth / 2, hw);
+  s.lineTo(-depth / 2 + thickness, hw);
+  s.lineTo(depth / 2, 0);
+  s.lineTo(-depth / 2 + thickness, -hw);
+  s.lineTo(-depth / 2, -hw);
+  s.lineTo(depth / 2 - thickness, 0);
+  s.closePath();
+  return new THREE.ShapeGeometry(s);
+}
+
+// Draw a high-contrast overhead signboard with the team color, emblem and label.
+function drawGoalSign(
+  canvas: HTMLCanvasElement,
+  label: string,
+  color: string,
+  symbol: 'circle' | 'triangle',
+): void {
+  const ctx = canvas.getContext('2d')!;
+  const w = canvas.width, h = canvas.height;
+  ctx.clearRect(0, 0, w, h);
+
+  // Dark slate backboard with a thick glowing team-color border.
+  ctx.fillStyle = '#0e131d';
+  ctx.fillRect(0, 0, w, h);
+  ctx.strokeStyle = color;
+  ctx.lineWidth = 10;
+  ctx.strokeRect(5, 5, w - 10, h - 10);
+
+  // Team-colored side accent bars.
+  ctx.fillStyle = color;
+  ctx.fillRect(10, 10, 18, h - 20);
+  ctx.fillRect(w - 28, 10, 18, h - 20);
+
+  // Draw the team emblem on both sides of the label so color-blind players recognize it too.
+  const drawSymbol = (cx: number, cy: number) => {
+    ctx.fillStyle = color;
+    ctx.beginPath();
+    if (symbol === 'circle') {
+      ctx.arc(cx, cy, 17, 0, Math.PI * 2);
+    } else {
+      ctx.moveTo(cx, cy - 18);
+      ctx.lineTo(cx + 18, cy + 14);
+      ctx.lineTo(cx - 18, cy + 14);
+      ctx.closePath();
+    }
+    ctx.fill();
+  };
+  drawSymbol(62, h / 2);
+  drawSymbol(w - 62, h / 2);
+
+  // Bold high-contrast label text.
+  ctx.fillStyle = '#ffffff';
+  ctx.font = '900 50px system-ui, "Segoe UI", sans-serif';
+  ctx.textAlign = 'center';
+  ctx.textBaseline = 'middle';
+  ctx.fillText(label, w / 2, h / 2 + 2);
 }

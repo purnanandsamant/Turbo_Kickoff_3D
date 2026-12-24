@@ -6,8 +6,11 @@ import { KeyLayout, PLAYER1_KEYS, PLAYER2_KEYS } from '../config/controls';
 
 export type Quality = 'low' | 'medium' | 'high';
 
+export const SENSITIVITY_RANGE = { min: 0.4, max: 1.6, step: 0.1, default: 1.0 };
+
 export interface GameSettings {
   volumes: { music: number; effects: number; crowd: number };
+  sensitivity: number;     // steering sensitivity multiplier (applied equally to player & bot)
   quality: Quality;
   keys: KeyLayout[];       // keyboard controls for Player 1 and Player 2
   shake: boolean;          // camera shake
@@ -24,6 +27,7 @@ export function defaultKeys(): KeyLayout[] {
 export function defaultSettings(): GameSettings {
   return {
     volumes: { ...AUDIO },
+    sensitivity: SENSITIVITY_RANGE.default,
     quality: 'medium',
     keys: defaultKeys(),
     shake: CAMERA.shake,
@@ -39,12 +43,17 @@ export function loadSettings(): GameSettings {
     if (!raw) return d;
     const s = JSON.parse(raw) as Partial<GameSettings>;
     const vol = (v: unknown, fallback: number) => (typeof v === 'number' && v >= 0 && v <= 1 ? v : fallback);
+    const sens =
+      typeof s.sensitivity === 'number' && s.sensitivity >= SENSITIVITY_RANGE.min && s.sensitivity <= SENSITIVITY_RANGE.max
+        ? Math.round(s.sensitivity * 10) / 10
+        : d.sensitivity;
     return {
       volumes: {
         music: vol(s.volumes?.music, d.volumes.music),
         effects: vol(s.volumes?.effects, d.volumes.effects),
         crowd: vol(s.volumes?.crowd, d.volumes.crowd),
       },
+      sensitivity: sens,
       quality: s.quality === 'low' || s.quality === 'high' || s.quality === 'medium' ? s.quality : d.quality,
       keys: validKeys(s.keys) ? s.keys! : d.keys,
       shake: typeof s.shake === 'boolean' ? s.shake : d.shake,

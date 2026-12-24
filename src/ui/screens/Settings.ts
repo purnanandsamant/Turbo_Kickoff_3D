@@ -1,6 +1,6 @@
 import { KeyLayout } from '../../config/controls';
 import { Input, MenuAction } from '../../core/Input';
-import { GameSettings, Quality, defaultKeys } from '../../core/Settings';
+import { GameSettings, Quality, SENSITIVITY_RANGE, defaultKeys } from '../../core/Settings';
 import { keyNames } from '../keys';
 
 // The Settings screen: volume sliders, graphics quality, options for players
@@ -35,6 +35,7 @@ export class SettingsScreen {
   private index = 0;
   private settings!: GameSettings;
   private capturing: { player: number; action: keyof KeyLayout } | null = null;
+  private lastPadStatus = '';
 
   constructor(private input: Input, private onChange: (s: GameSettings) => void, private onClose: () => void) {
     this.root.className = 'overlay settings';
@@ -67,6 +68,11 @@ export class SettingsScreen {
   }
 
   handle(actions: Set<MenuAction>): void {
+    const padNow = this.padStatus();
+    if (padNow !== this.lastPadStatus) {
+      this.lastPadStatus = padNow;
+      this.render();
+    }
     if (this.capturing) return; // waiting for a key press
     if (actions.has('back')) return this.onClose();
     if (actions.has('up')) this.select(this.index - 1);
@@ -96,7 +102,23 @@ export class SettingsScreen {
       s.quality = QUALITIES[(i + dir + QUALITIES.length) % QUALITIES.length];
     };
 
+    const sensitivityMeter = () => {
+      const span = SENSITIVITY_RANGE.max - SENSITIVITY_RANGE.min;
+      const blocks = Math.max(1, Math.min(10, Math.round(((s.sensitivity - SENSITIVITY_RANGE.min) / span) * 9) + 1));
+      return `<span class="meter">${'■'.repeat(blocks)}<span class="off">${'■'.repeat(10 - blocks)}</span></span> ${Math.round(s.sensitivity * 100)}%`;
+    };
+    const stepSensitivity = (dir: number) => {
+      const next = Math.round((s.sensitivity + dir * SENSITIVITY_RANGE.step) * 10) / 10;
+      s.sensitivity = Math.max(SENSITIVITY_RANGE.min, Math.min(SENSITIVITY_RANGE.max, next));
+    };
+
     this.rows = [
+      {
+        label: 'Steering sensitivity (matches bot)', section: 'Driving',
+        value: sensitivityMeter,
+        left: () => stepSensitivity(-1),
+        right: () => stepSensitivity(1),
+      },
       volume('music', 'Music', 'Sound'),
       volume('effects', 'Effects'),
       volume('crowd', 'Crowd'),
@@ -127,8 +149,8 @@ export class SettingsScreen {
   }
 
   private padStatus(): string {
-    const p = [0, 1].map((i) => (this.input.padFor(i) !== null ? '✓' : '—'));
-    return `Player 1 ${p[0]} · Player 2 ${p[1]}`;
+    const p = [0, 1].map((i) => this.input.padName(i) ?? '—');
+    return `P1: ${p[0]} · P2: ${p[1]}`;
   }
 
   // Wait for the next key and use it for this action.
@@ -166,6 +188,8 @@ export class SettingsScreen {
   // ---------- Drawing ----------
 
   private render(): void {
+    const scrollTop = this.list.scrollTop;
+    this.lastPadStatus = this.padStatus();
     this.list.innerHTML = '';
     this.rowEls = this.rows.map((row, i) => {
       if (row.section) {
@@ -188,5 +212,6 @@ export class SettingsScreen {
       this.list.appendChild(el);
       return el;
     });
+    this.list.scrollTop = scrollTop;
   }
 }

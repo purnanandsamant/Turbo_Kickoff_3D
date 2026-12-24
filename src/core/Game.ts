@@ -216,6 +216,13 @@ export class Game {
     this.bot = mode === 'two' ? null : new Bot(1, mode);
     this.input.singlePlayer = mode !== 'two';
     this.hud.setSinglePlayer(mode !== 'two');
+    if (this.playerColors.length === 2) {
+      this.arena.setGoalColors(this.playerColors[0], this.playerColors[1], this.goalLabels());
+    }
+  }
+
+  private goalLabels(): [string, string] {
+    return this.bot ? ['YOUR GOAL', 'SCORE HERE'] : ['P1 GOAL', 'P2 GOAL'];
   }
 
   private get botName(): string {
@@ -259,11 +266,12 @@ export class Game {
       const car = new Car(this.physics, CARS.find((c) => c.id === l.car)!, this.playerColors[i], SYMBOLS[i]);
       car.trail = BOOST_TRAILS.find((t) => t.id === l.trail)!;
       car.gripMultiplier = this.theme.grip;
+      car.turnSensitivity = this.settings.sensitivity;
       this.scene.add(car.mesh);
       return car;
     });
     this.hud.setColors(this.playerColors);
-    this.arena.setGoalColors(this.playerColors[0], this.playerColors[1]);
+    this.arena.setGoalColors(this.playerColors[0], this.playerColors[1], this.goalLabels());
     this.stadium.crowd.setTeamColors(this.playerColors);
     this.placeForKickoff();
   }
@@ -297,6 +305,7 @@ export class Game {
     this.audio.setVolume('effects', s.volumes.effects);
     this.audio.setVolume('crowd', s.volumes.crowd);
     this.input.setLayouts(s.keys);
+    for (const car of this.cars) car.turnSensitivity = s.sensitivity;
     for (const rig of this.rigs) rig.shakeEnabled = s.shake;
     this.applyQuality(s.quality);
     writeSettings(s);

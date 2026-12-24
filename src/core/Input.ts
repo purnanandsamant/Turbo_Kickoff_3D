@@ -14,19 +14,46 @@ export interface PlayerControls {
 export type MenuAction = 'up' | 'down' | 'left' | 'right' | 'confirm' | 'back';
 
 // Standard gamepad button numbers (Xbox names / PlayStation names).
-const PAD = {
+interface PadMap {
+  A: number; B: number; X: number; Y: number;
+  LT: number; RT: number; START: number;
+  UP: number; DOWN: number; LEFT: number; RIGHT: number;
+}
+const STANDARD_PAD: PadMap = {
   A: 0,      // Cross
   B: 1,      // Circle
   X: 2,      // Square
   Y: 3,      // Triangle
-  LT: 6,     // left trigger
-  RT: 7,     // right trigger
+  LT: 6,     // L2 / left trigger
+  RT: 7,     // R2 / right trigger
   START: 9,
   UP: 12, DOWN: 13, LEFT: 14, RIGHT: 15,
 };
+// Raw Sony PS3 DualShock 3 HID mapping (used on some browsers/OSes when gp.mapping !== 'standard').
+const PS3_RAW_PAD: PadMap = {
+  A: 14,     // Cross
+  B: 13,     // Circle
+  X: 15,     // Square
+  Y: 12,     // Triangle
+  LT: 8,     // L2
+  RT: 9,     // R2
+  START: 3,
+  UP: 4, DOWN: 6, LEFT: 7, RIGHT: 5,
+};
 const DEADZONE = 0.2; // ignore tiny stick wobbles
 
+function padMapFor(gp: Gamepad): PadMap {
+  if (gp.mapping === 'standard') return STANDARD_PAD;
+  const id = gp.id.toLowerCase();
+  if ((id.includes('054c') && id.includes('0268')) || id.includes('playstation(r)3') || id.includes('ps3')) {
+    return PS3_RAW_PAD;
+  }
+  return STANDARD_PAD;
+}
+
 interface PadState {
+  id: string;
+  map: PadMap;
   buttons: number[];   // how far each button is pressed (0..1)
   stickX: number;
   stickY: number;
@@ -96,6 +123,16 @@ export class Input {
     return this.padSlots[player];
   }
 
+  // Short display name of the gamepad assigned to `player` (or null).
+  padName(player: number): string | null {
+    const slot = this.padSlots[player];
+    if (slot === null) return null;
+    const raw = this.pads.get(slot)?.id;
+    if (!raw) return 'Connected';
+    const clean = raw.replace(/\s*\([^)]*\)\s*/g, ' ').trim();
+    return clean.length > 22 ? clean.slice(0, 21) + '…' : clean || 'Connected';
+  }
+
   // ---------- Keyboard ----------
 
   // Every key held right now.
@@ -126,10 +163,11 @@ export class Input {
         this.padSlots[free] = gp.index;
       }
       const prev = this.pads.get(gp.index);
+      const map = padMapFor(gp);
       const buttons = gp.buttons.map((b) => (typeof b === 'object' ? b.value || (b.pressed ? 1 : 0) : Number(b)));
       const pressed = new Set<number>();
       buttons.forEach((v, i) => {
-        if (v > 0.5 && !(prev && prev.buttons[i] > 0.5)) pressed.add(i);
+        if (v > 0.5 && !(prev && (prev.buttons[i] ?? 0) > 0.5)) pressed.add(i);
       });
       const stickX = Math.abs(gp.axes[0] ?? 0) > DEADZONE ? gp.axes[0] : 0;
       const stickY = Math.abs(gp.axes[1] ?? 0) > DEADZONE ? gp.axes[1] : 0;
@@ -140,7 +178,7 @@ export class Input {
       if (stickY > 0.6 && !was(prev?.stickY, 1)) stickPressed.add('down');
       if (stickX < -0.6 && !was(prev?.stickX, -1)) stickPressed.add('left');
       if (stickX > 0.6 && !was(prev?.stickX, 1)) stickPressed.add('right');
-      this.pads.set(gp.index, { buttons, stickX, stickY, pressed, stickPressed });
+      this.pads.set(gp.index, { id: gp.id, map, buttons, stickX, stickY, pressed, stickPressed });
     }
   }
 
@@ -172,14 +210,17 @@ export class Input {
     let ballCam = hit((l) => l.ballCam);
 
     for (const pad of this.padsFor(player)) {
+      const m = pad.map;
+      const btn = (idx: number) => pad.buttons[idx] ?? 0;
       // Triggers can be pressed part of the way for gentle driving.
-      const padThrottle = pad.buttons[PAD.RT] - pad.buttons[PAD.LT];
+      const padThrottle = btn(m.RT) - btn(m.LT);
       if (throttle === 0 && Math.abs(padThrottle) > 0.05) throttle = padThrottle;
       if (steer === 0 && pad.stickX !== 0) steer = pad.stickX;
-      jump ||= pad.pressed.has(PAD.A);
-      boost ||= pad.buttons[PAD.B] > 0.5;
-      handbrake ||= pad.buttons[PAD.X] > 0.5;
-      ballCam ||= pad.pressed.has(PAD.Y);
+      if (steer === 0) steer = (btn(m.RIGHT) > 0.5 ? 1 : 0) - (btn(m.LEFT) > 0.5 ? 1 : 0);
+      jump ||= pad.pressed.has(m.A);
+      boost ||= btn(m.B) > 0.5;
+      handbrake ||= btn(m.X) > 0.5;
+      ballCam ||= pad.pressed.has(m.Y);
     }
     return { throttle, steer, jump, boost, handbrake, ballCam };
   }
@@ -198,13 +239,14 @@ export class Input {
     if (hit((l) => l.jump)) actions.add('confirm');
     if (hit((l) => l.pause)) actions.add('back');
     for (const pad of this.padsFor(player)) {
-      if (pad.pressed.has(PAD.UP)) actions.add('up');
-      if (pad.pressed.has(PAD.DOWN)) actions.add('down');
-      if (pad.pressed.has(PAD.LEFT)) actions.add('left');
-      if (pad.pressed.has(PAD.RIGHT)) actions.add('right');
+      const m = pad.map;
+      if (pad.pressed.has(m.UP)) actions.add('up');
+      if (pad.pressed.has(m.DOWN)) actions.add('down');
+      if (pad.pressed.has(m.LEFT)) actions.add('left');
+      if (pad.pressed.has(m.RIGHT)) actions.add('right');
       pad.stickPressed.forEach((a) => actions.add(a));
-      if (pad.pressed.has(PAD.A)) actions.add('confirm');
-      if (pad.pressed.has(PAD.B) || pad.pressed.has(PAD.START)) actions.add('back');
+      if (pad.pressed.has(m.A)) actions.add('confirm');
+      if (pad.pressed.has(m.B) || pad.pressed.has(m.START)) actions.add('back');
     }
     return actions;
   }
@@ -220,13 +262,13 @@ export class Input {
   // Esc or a gamepad's Start button.
   pausePressed(): boolean {
     if (this.pressed.has('Escape')) return true;
-    return [...this.pads.values()].some((p) => p.pressed.has(PAD.START));
+    return [...this.pads.values()].some((p) => p.pressed.has(p.map.START));
   }
 
   // Enter, Space or a gamepad's A button (used to skip the fly-over and replays).
   skipPressed(): boolean {
     if (this.pressed.has('Enter') || this.pressed.has('Space')) return true;
-    return [...this.pads.values()].some((p) => p.pressed.has(PAD.A));
+    return [...this.pads.values()].some((p) => p.pressed.has(p.map.A));
   }
 
   // Call after every physics step, so "just pressed" keys are seen only once.
