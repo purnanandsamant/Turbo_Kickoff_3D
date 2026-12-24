@@ -13,7 +13,6 @@ import { Bot } from '../ai/Bot';
 import { Arena } from '../entities/Arena';
 import { Ball } from '../entities/Ball';
 import { Car } from '../entities/Car';
-import { BoostPads } from '../entities/BoostPads';
 import { Stadium } from '../entities/Stadium';
 import { TeamSymbol } from '../entities/CarModel';
 import { CameraRig } from '../fx/CameraRig';
@@ -71,7 +70,6 @@ export class Game {
   private stadium: Stadium;
   private ball: Ball;
   private cars: Car[] = [];
-  private boostPads: BoostPads;
   private particles = new Particles();
   private recorder = new ReplayRecorder(2);
   private audio = new GameAudio();
@@ -124,9 +122,6 @@ export class Game {
     this.arena = new Arena(physics);
     this.scene.add(this.arena.group);
     this.stadium = new Stadium(this.scene, this.arena);
-
-    this.boostPads = new BoostPads();
-    this.scene.add(this.boostPads.group);
 
     this.ball = new Ball(physics);
     this.scene.add(this.ball.mesh, this.ball.blob);
@@ -411,7 +406,6 @@ export class Game {
     this.cars[0].placeAt(-KICKOFF.carDistance, 0, 0);       // Player 1 faces +X
     this.cars[1].placeAt(KICKOFF.carDistance, 0, Math.PI);  // Player 2 faces -X
     this.bot?.reset();
-    this.boostPads.reset();
     this.cars.forEach((car, i) => {
       car.render(1, 0);
       this.rigs[i].snap(car.mesh.position, car.mesh.quaternion);
@@ -547,7 +541,6 @@ export class Game {
       if (carsCanDrive) car.update(controls, STEP);
       this.carSounds(car, i);
     });
-    this.boostPads.update(this.cars, STEP);
 
     this.physics.step();
     this.physics.forEachNewContact((h1, h2) => this.onContact(h1, h2));
@@ -692,7 +685,6 @@ export class Game {
       this.ball.render(alpha);
       for (const car of this.cars) car.render(alpha, gameDt);
     }
-    this.boostPads.render(gameDt);
 
     if (!paused) {
       for (const car of this.cars) car.emitTrail(this.particles, gameDt);

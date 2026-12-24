@@ -84,25 +84,12 @@ export const DRIVING = {
 
 // ---- Boost ----
 export const BOOST = {
-  start: 33,          // boost meter at kickoff (0-100)
+  start: 50,           // boost meter at kickoff (0-100)
   max: 100,
-  drainPerSecond: 33, // how fast boosting uses the meter
-  refillPerSecond: 4, // slow refill when not boosting
-  acceleration: 40,   // extra push while boosting
-  maxSpeed: 45,       // top speed while boosting
-};
-
-// ---- Boost pads on the field ----
-export const BOOST_PADS = {
-  amount: 25,   // how much boost a pad gives
-  cooldown: 4,  // seconds before a used pad lights up again
-  radius: 2.2,  // how close you have to drive
-  color: '#ffcf33',
-  positions: [  // [x, z] spots on the field
-    [0, -22], [0, 22],
-    [-28, -14], [-28, 14], [28, -14], [28, 14],
-    [-42, 0], [42, 0],
-  ] as [number, number][],
+  drainPerSecond: 33,  // how fast boosting uses the meter
+  refillPerSecond: 12, // automatic refill when not boosting
+  acceleration: 40,    // extra push while boosting
+  maxSpeed: 45,        // top speed while boosting
 };
 
 // ---- Where everything starts at kickoff ----
