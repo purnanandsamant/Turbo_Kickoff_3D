@@ -107,8 +107,13 @@ export const BOOST_PADS = {
 
 // ---- Where everything starts at kickoff ----
 export const KICKOFF = {
-  carDistance: 30, // how far from the center each car starts
-  ballHeight: 6,   // the ball drops in from this height during the countdown
+  carDistance: 30,       // how far from the center each car starts
+  ballHeight: 6,         // the ball drops in from this height during the countdown
+  heavyMassScale: 4.5,   // kickoff ball is this much heavier until after the first touch
+  heavyRestitution: 0.3, // less bouncy on the heavy kickoff touch
+  firstTouchMaxSpeed: 15, // speed cap on first touch so you can't one-shot a kickoff goal
+  firstTouchPower: 0.15,  // fraction of normal extra kick impulse on the first touch
+  heavyReleaseDelay: 0.45, // seconds after first touch before returning to normal weight
 };
 
 // ---- Cameras ----

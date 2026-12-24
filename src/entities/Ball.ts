@@ -1,6 +1,6 @@
 import * as THREE from 'three';
 import RAPIER from '@dimforge/rapier3d-compat';
-import { BALL } from '../config/game';
+import { BALL, KICKOFF, PHYSICS } from '../config/game';
 import { Physics } from '../core/Physics';
 
 // The giant ball. Physics moves it; we copy its position onto the 3D model.
@@ -19,6 +19,10 @@ export class Ball {
   private currPos = new THREE.Vector3();
   private prevRot = new THREE.Quaternion();
   private currRot = new THREE.Quaternion();
+
+  // Heavy kickoff state: prevents blasting the very first touch straight into the goal.
+  private kickoffHeavy = false;
+  private heavyReleaseTimer = 0;
 
   constructor(physics: Physics) {
     this.body = physics.world.createRigidBody(
@@ -67,15 +71,43 @@ export class Ball {
     this.prevRot.identity();
   }
 
-  // Called right after every physics step.
-  afterStep(): void {
-    // Soft speed limit: if the ball is too fast, gently scale it back.
+  get isKickoffHeavy(): boolean {
+    return this.kickoffHeavy;
+  }
+
+  // Make the ball heavy at kickoff so the first touch can't one-shot into the goal.
+  setKickoffHeavy(heavy: boolean): void {
+    this.kickoffHeavy = heavy;
+    this.heavyReleaseTimer = 0;
+    this.collider.setMass(heavy ? BALL.mass * KICKOFF.heavyMassScale : BALL.mass);
+    this.collider.setRestitution(heavy ? KICKOFF.heavyRestitution : BALL.restitution);
+  }
+
+  // Called on the first car touch after kickoff: cap speed and release normal weight shortly after.
+  markKickoffTouch(): void {
+    if (!this.kickoffHeavy) return;
+    if (this.heavyReleaseTimer <= 0) this.heavyReleaseTimer = KICKOFF.heavyReleaseDelay;
+    this.clampSpeed(KICKOFF.firstTouchMaxSpeed);
+  }
+
+  private clampSpeed(limit: number): void {
     const v = this.body.linvel();
     const speed = Math.hypot(v.x, v.y, v.z);
-    if (speed > BALL.maxSpeed) {
-      const k = BALL.maxSpeed / speed;
+    if (speed > limit) {
+      const k = limit / speed;
       this.body.setLinvel({ x: v.x * k, y: v.y * k, z: v.z * k }, true);
     }
+  }
+
+  // Called right after every physics step.
+  afterStep(dt = 1 / PHYSICS.stepsPerSecond): void {
+    if (this.kickoffHeavy && this.heavyReleaseTimer > 0) {
+      this.clampSpeed(KICKOFF.firstTouchMaxSpeed);
+      this.heavyReleaseTimer -= dt;
+      if (this.heavyReleaseTimer <= 0) this.setKickoffHeavy(false);
+    }
+    // Soft speed limit: if the ball is too fast, gently scale it back.
+    this.clampSpeed(BALL.maxSpeed);
 
     this.prevPos.copy(this.currPos);
     this.prevRot.copy(this.currRot);

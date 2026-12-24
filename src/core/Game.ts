@@ -406,9 +406,11 @@ export class Game {
   // Ball to the middle, cars to their spots, cameras behind the cars.
   private placeForKickoff(): void {
     this.ball.reset(new THREE.Vector3(0, KICKOFF.ballHeight, 0));
+    this.ball.setKickoffHeavy(true);
     this.ball.render(1);
     this.cars[0].placeAt(-KICKOFF.carDistance, 0, 0);       // Player 1 faces +X
     this.cars[1].placeAt(KICKOFF.carDistance, 0, Math.PI);  // Player 2 faces -X
+    this.bot?.reset();
     this.boostPads.reset();
     this.cars.forEach((car, i) => {
       car.render(1, 0);
@@ -549,7 +551,7 @@ export class Game {
 
     this.physics.step();
     this.physics.forEachNewContact((h1, h2) => this.onContact(h1, h2));
-    this.ball.afterStep();
+    this.ball.afterStep(STEP);
     for (const car of this.cars) car.afterStep();
 
     if (this.state === 'playing') {
@@ -642,14 +644,23 @@ export class Game {
 
     const b = this.ball.body.translation();
     const c = car.body.translation();
+    const heavyKickoff = this.ball.isKickoffHeavy;
     const dir = new THREE.Vector3(b.x - c.x, 0, b.z - c.z).normalize();
-    dir.y = BALL_HITS.lift;
+    dir.y = heavyKickoff ? BALL_HITS.lift * 0.4 : BALL_HITS.lift;
     dir.normalize();
-    const strength = car.speed * BALL_HITS.speedBonus + (car.isBoosting ? BALL_HITS.boostBonus : 0);
+    const baseStrength = car.speed * BALL_HITS.speedBonus + (car.isBoosting ? BALL_HITS.boostBonus : 0);
+    const strength = heavyKickoff ? baseStrength * KICKOFF.firstTouchPower : baseStrength;
     this.ball.body.applyImpulse(dir.multiplyScalar(strength * BALL.mass), true);
+    if (heavyKickoff) {
+      // Heavy first touch: also absorb some of the car's forward charge so it feels weighty.
+      const cv = car.body.linvel();
+      car.body.setLinvel({ x: cv.x * 0.6, y: cv.y, z: cv.z * 0.6 }, true);
+      this.ball.markKickoffTouch();
+    }
     if (car.speed > 20) this.rigs[team].addShake(Math.min((car.speed - 20) / 50, 0.5));
-    // Harder hits sound louder and a little deeper.
-    this.audio.play('kick', Math.min(0.3 + car.speed / 40, 1), 1.15 - Math.min(car.speed / 120, 0.3), team === 0 ? -0.4 : 0.4);
+    // Harder hits sound louder and a little deeper (first kickoff touch sounds extra heavy).
+    const pitch = heavyKickoff ? 0.65 : 1.15 - Math.min(car.speed / 120, 0.3);
+    this.audio.play('kick', Math.min(0.3 + car.speed / 40, 1), pitch, team === 0 ? -0.4 : 0.4);
 
     if (this.state === 'playing') this.match.ballTouched(team, b, this.ball.body.linvel());
   }
